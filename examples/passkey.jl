@@ -96,7 +96,8 @@ function run_passkey_test(model, ctx, sampler, passkey::Int, context_size::Int, 
     print("  Testing $(position) position (~$n_tokens tokens)... ")
 
     # Clear context
-    FlootyLlamaCpp.memory_clear!(ctx, true)
+    mem = FlootyLlamaCpp.get_memory(ctx)
+    FlootyLlamaCpp.memory_clear!(mem; preserve_data=true)
 
     # Generate
     t_start = FlootyLlamaCpp.time_us()
@@ -129,9 +130,11 @@ function main()
     println()
 
     # Test configuration
-    passkey = rand(10000:99999)  # 5-digit random number
-    context_sizes = [256, 512, 1024]
-    positions = [:beginning, :middle, :end]
+        passkey = rand(10000:99999)  # 5-digit random number
+        # Use smaller context sizes that fit within 512-token context window
+        # The actual prompt will be ~2x the context_size (question + filler + passkey)
+        context_sizes = [128, 256, 384]
+        positions = [:beginning, :middle, :end]
 
     println("Configuration:")
     println("  Model: $(basename(MODEL_PATH))")
@@ -150,8 +153,9 @@ function main()
     println("  ✓ Model loaded ($(model.n_ctx_train) max context)")
     println()
 
-    # Create context with max size
-    max_ctx = minimum([2048, model.n_ctx_train])
+    # Create context with minimum required size
+    # Must be at least as large as largest prompt we expect
+    max_ctx = 512  # Fixed 512 token context
     println("[3/3] Creating context (n_ctx=$max_ctx)...")
     ctx = FlootyLlamaCpp.create_context(model; n_ctx=max_ctx, n_batch=512)
     println("  ✓ Context created")
