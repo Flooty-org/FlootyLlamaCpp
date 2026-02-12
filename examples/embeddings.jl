@@ -88,10 +88,10 @@ function main()
         tokens = FlootyLlamaCpp.tokenize(model, text; add_special=true)
 
         # Create batch for single sequence
-        batch = FlootyLlamaCpp.LibLlama.llama_batch_init(length(tokens), 0, 1)
+        batch = FlootyLlamaCpp.Batch(length(tokens), 0, 1)
 
         for (i, token) in enumerate(tokens)
-            FlootyLlamaCpp.LibLlama.common_batch_add(batch, token, i-1, [0], i == length(tokens))
+            FlootyLlamaCpp.batch_add!(batch, token, i-1, [0], i == length(tokens))
         end
 
         # Clear previous KV cache values
@@ -99,8 +99,7 @@ function main()
         FlootyLlamaCpp.memory_clear!(ctx, false)
 
         # Run model
-        result = FlootyLlamaCpp.LibLlama.llama_decode(ctx.ptr, batch)
-        result != 0 && error("Failed to decode")
+        FlootyLlamaCpp.decode(ctx, batch)
 
         # Get embeddings based on pooling type
         if pooling == :none
@@ -110,7 +109,7 @@ function main()
             n_tokens_with_logits = 0
 
             for i in 0:length(tokens)-1
-                if unsafe_load(batch.logits, i+1) != 0
+                if unsafe_load(Ptr{Int8}(batch.data.logits) + i) != 0
                     emb_ptr = FlootyLlamaCpp.LibLlama.llama_get_embeddings_ith(ctx.ptr, i)
                     emb_slice = unsafe_wrap(Vector{Float32}, emb_ptr, n_embd; own=false)
                     emb_sum .+= emb_slice
@@ -138,7 +137,7 @@ function main()
         end
 
         # Cleanup batch
-        FlootyLlamaCpp.LibLlama.llama_batch_free(batch)
+        FlootyLlamaCpp.free_batch(batch)
 
         println("✓ ($(length(embeddings[idx])) dims)")
     end

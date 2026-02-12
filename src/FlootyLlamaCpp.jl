@@ -281,17 +281,41 @@ mutable struct Batch
     data::LibLlama.llama_batch
     capacity::Int
     n_seq_max::Int
+    seq_id_storage::Vector{Int32}  # Backing storage for sequence IDs
+    original_seq_id_ptrs::Vector{Ptr{Int32}}  # Original pointers to restore before free
 
     function Batch(n_tokens::Int, embd::Int=0, n_seq_max::Int=1)
         data = LibLlama.llama_batch_init(Int32(n_tokens), Int32(embd), Int32(n_seq_max))
-        batch = new(data, n_tokens, n_seq_max)
+
+        # Allocate backing storage for sequence IDs
+        seq_id_storage = zeros(Int32, n_tokens * n_seq_max)
+
+        # Save original seq_id pointers and set up new ones
+        seq_id_array_ptr = Ptr{Ptr{Int32}}(data.seq_id)
+        original_ptrs = Vector{Ptr{Int32}}(undef, n_tokens)
+
+        for i in 0:n_tokens-1
+            # Save original pointer
+            original_ptrs[i+1] = unsafe_load(seq_id_array_ptr + i)
+            # Set new pointer to our backing storage
+            ptr = pointer(seq_id_storage, i * n_seq_max + 1)
+            unsafe_store!(seq_id_array_ptr + i, ptr)
+        end
+
+        batch = new(data, n_tokens, n_seq_max, seq_id_storage, original_ptrs)
         finalizer(free_batch, batch)
         return batch
     end
 end
 
 function free_batch(batch::Batch)
-    # llama_batch_free takes the struct by value
+    # Restore original seq_id pointers before freeing
+    seq_id_array_ptr = Ptr{Ptr{Int32}}(batch.data.seq_id)
+    for i in 0:batch.capacity-1
+        unsafe_store!(seq_id_array_ptr + i, batch.original_seq_id_ptrs[i+1])
+    end
+
+    # Now free the batch (llama_batch_free takes the struct by value)
     LibLlama.llama_batch_free(batch.data)
     return nothing
 end
@@ -331,14 +355,13 @@ function batch_add!(batch::Batch, token::Int32, pos::Int, seq_ids::Vector{Int}, 
 
     # Set n_seq_id
     n_seq = length(seq_ids)
-    n_seq_id_ptr = Ptr{Int8}(batch.data.n_seq_id)
-    unsafe_store!(n_seq_id_ptr + i, Int8(n_seq))
+    n_seq_id_ptr = Ptr{Int32}(batch.data.n_seq_id)
+    unsafe_store!(n_seq_id_ptr + i, Int32(n_seq))
 
-    # Set sequence IDs
-    seq_id_ptr_array = Ptr{Ptr{Int32}}(batch.data.seq_id)
-    seq_id_ptr = unsafe_load(seq_id_ptr_array + i)
+    # Set sequence IDs using our backing storage
+    # The backing storage is indexed as: batch.seq_id_storage[i * n_seq_max + j + 1]
     for (j, seq_id) in enumerate(seq_ids)
-        unsafe_store!(seq_id_ptr + (j-1), Int32(seq_id))
+        batch.seq_id_storage[i * batch.n_seq_max + j] = Int32(seq_id)
     end
 
     # Set logits flag
