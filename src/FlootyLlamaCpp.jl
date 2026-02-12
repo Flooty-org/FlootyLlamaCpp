@@ -5,11 +5,26 @@ using Artifacts
 using Pkg.Artifacts
 
 # Export high-level API
-export LLamaModel, LLamaContext, Sampler, ChatMessage
+export LLamaModel, LLamaContext, Sampler, ChatMessage, Batch
 export load_model, generate, tokenize, detokenize, apply_chat_template
 export sampler_greedy, sampler_top_k, sampler_top_p, sampler_temperature, sampler_chain
 export init_backend, free_backend, system_info, supports_gpu_offload
 export llama_cpp_artifact_name, llama_cpp_artifact_dir
+
+# Export KV cache and memory management
+export get_memory, memory_clear!, memory_seq_copy!, memory_seq_remove!, memory_seq_keep!
+export memory_seq_add!, memory_seq_div!, max_parallel_sequences, n_ctx, n_ctx_seq
+
+# Export embeddings API
+export PoolingType, pooling_type, get_embeddings, get_embeddings_ith, get_embeddings_seq
+export normalize_embedding!, cosine_similarity
+
+# Export state serialization
+export state_size, save_state, load_state!, save_state_to_file, load_state_from_file!
+export state_seq_size, save_seq_state, load_seq_state!
+
+# Export batch operations
+export batch_add!, batch_clear!, batch_get_one, decode, free_batch
 
 
 """
@@ -256,6 +271,113 @@ struct ChatMessage
 end
 
 ChatMessage(; role="", content="") = ChatMessage(role, content)
+
+"""
+    Batch
+
+Wrapper for llama_batch with multi-sequence support.
+"""
+mutable struct Batch
+    data::LibLlama.llama_batch
+    capacity::Int
+    n_seq_max::Int
+
+    function Batch(n_tokens::Int, embd::Int=0, n_seq_max::Int=1)
+        data = LibLlama.llama_batch_init(Int32(n_tokens), Int32(embd), Int32(n_seq_max))
+        batch = new(data, n_tokens, n_seq_max)
+        finalizer(free_batch, batch)
+        return batch
+    end
+end
+
+function free_batch(batch::Batch)
+    # llama_batch_free takes the struct by value
+    LibLlama.llama_batch_free(batch.data)
+    return nothing
+end
+
+function Base.show(io::IO, batch::Batch)
+    print(io, "Batch(capacity=$(batch.capacity), n_tokens=$(batch.data.n_tokens), n_seq_max=$(batch.n_seq_max))")
+end
+
+"""
+    batch_clear!(batch::Batch)
+
+Clear all tokens from the batch.
+"""
+function batch_clear!(batch::Batch)
+    batch.data.n_tokens = Int32(0)
+    return batch
+end
+
+"""
+    batch_add!(batch::Batch, token::Int32, pos::Int, seq_ids::Vector{Int}, logits::Bool)
+
+Add a token to the batch with specific position and sequence IDs.
+"""
+function batch_add!(batch::Batch, token::Int32, pos::Int, seq_ids::Vector{Int}, logits::Bool)
+    n_tokens = batch.data.n_tokens
+    n_tokens >= batch.capacity && error("Batch is full ($n_tokens/$(batch.capacity))")
+
+    i = Int(n_tokens)
+
+    # Set token
+    token_ptr = Ptr{Int32}(batch.data.token)
+    unsafe_store!(token_ptr + i, token)
+
+    # Set position
+    pos_ptr = Ptr{Int32}(batch.data.pos)
+    unsafe_store!(pos_ptr + i, Int32(pos))
+
+    # Set n_seq_id
+    n_seq = length(seq_ids)
+    n_seq_id_ptr = Ptr{Int8}(batch.data.n_seq_id)
+    unsafe_store!(n_seq_id_ptr + i, Int8(n_seq))
+
+    # Set sequence IDs
+    seq_id_ptr_array = Ptr{Ptr{Int32}}(batch.data.seq_id)
+    seq_id_ptr = unsafe_load(seq_id_ptr_array + i)
+    for (j, seq_id) in enumerate(seq_ids)
+        unsafe_store!(seq_id_ptr + (j-1), Int32(seq_id))
+    end
+
+    # Set logits flag
+    logits_ptr = Ptr{Int8}(batch.data.logits)
+    unsafe_store!(logits_ptr + i, Int8(logits ? 1 : 0))
+
+    # Update token count in the struct
+    batch.data.n_tokens = Int32(i + 1)
+
+    return batch
+end
+
+"""
+    batch_get_one(tokens::Vector{Int32}, logits_on_last::Bool=true) -> Batch
+
+Create a batch from a single sequence of tokens.
+"""
+function batch_get_one(tokens::Vector{Int32}, logits_on_last::Bool=true)
+    n_tokens = length(tokens)
+    batch = Batch(n_tokens, 0, 1)
+    for i in 1:n_tokens
+        compute_logits = !logits_on_last || (i == n_tokens)
+        FlootyLlamaCpp.batch_add!(batch, tokens[i], i-1, [0], compute_logits)
+    end
+    return batch
+end
+
+"""
+    decode(ctx::LLamaContext, batch::Batch)
+
+Decode a batch of tokens. Returns nothing on success, throws on error.
+"""
+function decode(ctx::LLamaContext, batch::Batch)
+    ctx.ptr != C_NULL || error("Context has been freed")
+
+    result = LibLlama.llama_decode(ctx.ptr, batch.data)
+    result != 0 && error("llama_decode failed with code $result")
+    return nothing
+end
 
 # =============================================================================
 # Model Loading
@@ -596,6 +718,259 @@ function apply_chat_template(model::LLamaModel, messages::Vector{ChatMessage};
     end
 
     return String(buf[1:result])
+end
+
+# =============================================================================
+# KV Cache / Memory Management
+# =============================================================================
+
+"""
+    get_memory(ctx::LLamaContext)
+
+Get the memory (KV cache) from a context.
+"""
+function get_memory(ctx::LLamaContext)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    return LibLlama.llama_get_memory(ctx.ptr)
+end
+
+"""
+    memory_clear!(mem; preserve_data::Bool=false)
+
+Clear the KV cache. Set preserve_data=true to keep the data (just reset positions).
+"""
+function memory_clear!(mem; preserve_data::Bool=false)
+    LibLlama.llama_memory_clear(mem, preserve_data)
+    return nothing
+end
+
+"""
+    memory_seq_copy!(mem, src_seq_id::Int, dst_seq_id::Int, p0::Int=-1, p1::Int=-1)
+
+Copy a sequence in the KV cache from src to dst.
+p0 and p1 define the range to copy (-1 means all).
+"""
+function memory_seq_copy!(mem, src_seq_id::Int, dst_seq_id::Int, p0::Int=-1, p1::Int=-1)
+    LibLlama.llama_memory_seq_cp(mem, Int32(src_seq_id), Int32(dst_seq_id), Int32(p0), Int32(p1))
+    return nothing
+end
+
+"""
+    memory_seq_remove!(mem, seq_id::Int, p0::Int=-1, p1::Int=-1) -> Bool
+
+Remove a sequence range from the KV cache. Returns true on success.
+"""
+function memory_seq_remove!(mem, seq_id::Int, p0::Int=-1, p1::Int=-1)
+    return LibLlama.llama_memory_seq_rm(mem, Int32(seq_id), Int32(p0), Int32(p1))
+end
+
+"""
+    memory_seq_keep!(mem, seq_id::Int)
+
+Keep only the specified sequence, remove all others.
+"""
+function memory_seq_keep!(mem, seq_id::Int)
+    LibLlama.llama_memory_seq_keep(mem, Int32(seq_id))
+    return nothing
+end
+
+"""
+    memory_seq_add!(mem, seq_id::Int, p0::Int, p1::Int, delta::Int)
+
+Add delta to positions [p0, p1) in sequence.
+"""
+function memory_seq_add!(mem, seq_id::Int, p0::Int, p1::Int, delta::Int)
+    LibLlama.llama_memory_seq_add(mem, Int32(seq_id), Int32(p0), Int32(p1), Int32(delta))
+    return nothing
+end
+
+"""
+    memory_seq_div!(mem, seq_id::Int, p0::Int, p1::Int, divisor::Int)
+
+Divide positions [p0, p1) in sequence by divisor.
+"""
+function memory_seq_div!(mem, seq_id::Int, p0::Int, p1::Int, divisor::Int)
+    LibLlama.llama_memory_seq_div(mem, Int32(seq_id), Int32(p0), Int32(p1), Int32(divisor))
+    return nothing
+end
+
+# =============================================================================
+# Embeddings
+# =============================================================================
+
+"""
+    pooling_type(ctx::LLamaContext) -> Symbol
+
+Get the pooling type for embeddings.
+Returns :none, :mean, :cls, or :rank.
+"""
+function pooling_type(ctx::LLamaContext)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    pt = LibLlama.llama_pooling_type(ctx.ptr)
+    if pt == 0
+        return :none
+    elseif pt == 1
+        return :mean
+    elseif pt == 2
+        return :cls
+    elseif pt == 3
+        return :rank
+    else
+        return :unknown
+    end
+end
+
+"""
+    get_embeddings(ctx::LLamaContext) -> Vector{Float32}
+
+Get embeddings for the current context state.
+Only valid when pooling_type is not :none.
+"""
+function get_embeddings(ctx::LLamaContext)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    n_embd = ctx.model.n_embd
+    ptr = LibLlama.llama_get_embeddings(ctx.ptr)
+    ptr == C_NULL && error("No embeddings available")
+    return unsafe_wrap(Vector{Float32}, ptr, n_embd; own=false)
+end
+
+"""
+    get_embeddings_ith(ctx::LLamaContext, i::Int) -> Vector{Float32}
+
+Get embeddings for the i-th token in the batch.
+"""
+function get_embeddings_ith(ctx::LLamaContext, i::Int)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    n_embd = ctx.model.n_embd
+    ptr = LibLlama.llama_get_embeddings_ith(ctx.ptr, Int32(i))
+    ptr == C_NULL && error("No embeddings available for token $i")
+    return unsafe_wrap(Vector{Float32}, ptr, n_embd; own=false)
+end
+
+"""
+    get_embeddings_seq(ctx::LLamaContext, seq_id::Int) -> Vector{Float32}
+
+Get embeddings for a specific sequence.
+"""
+function get_embeddings_seq(ctx::LLamaContext, seq_id::Int)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    n_embd = ctx.model.n_embd
+    ptr = LibLlama.llama_get_embeddings_seq(ctx.ptr, Int32(seq_id))
+    ptr == C_NULL && error("No embeddings available for sequence $seq_id")
+    return unsafe_wrap(Vector{Float32}, ptr, n_embd; own=false)
+end
+
+"""
+    max_parallel_sequences() -> Int
+
+Get the maximum number of parallel sequences supported.
+"""
+function max_parallel_sequences()
+    return Int(LibLlama.llama_max_parallel_sequences())
+end
+
+# =============================================================================
+# State Save/Load
+# =============================================================================
+
+"""
+    state_size(ctx::LLamaContext) -> Int
+
+Get the size in bytes needed to save the state.
+"""
+function state_size(ctx::LLamaContext)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    return Int(LibLlama.llama_state_get_size(ctx.ptr))
+end
+
+"""
+    save_state(ctx::LLamaContext) -> Vector{UInt8}
+
+Save the context state (RNG, logits, embedding, KV cache) to memory.
+"""
+function save_state(ctx::LLamaContext)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    size = state_size(ctx)
+    data = Vector{UInt8}(undef, size)
+    written = LibLlama.llama_state_get_data(ctx.ptr, data, size)
+    written == 0 && error("Failed to save state")
+    return data[1:written]
+end
+
+"""
+    load_state!(ctx::LLamaContext, data::Vector{UInt8})
+
+Load context state from memory.
+"""
+function load_state!(ctx::LLamaContext, data::Vector{UInt8})
+    ctx.ptr != C_NULL || error("Context has been freed")
+    read_bytes = LibLlama.llama_state_set_data(ctx.ptr, data, length(data))
+    read_bytes == 0 && error("Failed to load state")
+    return nothing
+end
+
+"""
+    save_state_to_file(ctx::LLamaContext, path::String, tokens::Vector{Int32}=Int32[])
+
+Save state to a file, optionally including tokens.
+"""
+function save_state_to_file(ctx::LLamaContext, path::String, tokens::Vector{Int32}=Int32[])
+    ctx.ptr != C_NULL || error("Context has been freed")
+    result = LibLlama.llama_state_save_file(ctx.ptr, path, tokens, length(tokens))
+    result || error("Failed to save state to file: $path")
+    return nothing
+end
+
+"""
+    load_state_from_file!(ctx::LLamaContext, path::String) -> Tuple{Vector{Int32}, Int}
+
+Load state from file. Returns (tokens, n_tokens).
+"""
+function load_state_from_file!(ctx::LLamaContext, path::String)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    # Pre-allocate buffer for tokens
+    max_tokens = 32768
+    tokens_out = Vector{Int32}(undef, max_tokens)
+    n_tokens = Ref{Csize_t}(0)
+    result = LibLlama.llama_state_load_file(ctx.ptr, path, tokens_out, max_tokens, n_tokens)
+    result || error("Failed to load state from file: $path")
+    return (tokens_out[1:n_tokens[]], Int(n_tokens[]))
+end
+
+"""
+    state_seq_size(ctx::LLamaContext, seq_id::Int) -> Int
+
+Get size needed to save a specific sequence state.
+"""
+function state_seq_size(ctx::LLamaContext, seq_id::Int)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    return Int(LibLlama.llama_state_seq_get_size(ctx.ptr, Int32(seq_id)))
+end
+
+"""
+    save_seq_state(ctx::LLamaContext, seq_id::Int) -> Vector{UInt8}
+
+Save a specific sequence state.
+"""
+function save_seq_state(ctx::LLamaContext, seq_id::Int)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    size = state_seq_size(ctx, seq_id)
+    data = Vector{UInt8}(undef, size)
+    written = LibLlama.llama_state_seq_get_data(ctx.ptr, data, size, Int32(seq_id))
+    written == 0 && error("Failed to save sequence state")
+    return data[1:written]
+end
+
+"""
+    load_seq_state!(ctx::LLamaContext, data::Vector{UInt8}, dest_seq_id::Int)
+
+Load sequence state.
+"""
+function load_seq_state!(ctx::LLamaContext, data::Vector{UInt8}, dest_seq_id::Int)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    read_bytes = LibLlama.llama_state_seq_set_data(ctx.ptr, data, length(data), Int32(dest_seq_id))
+    read_bytes == 0 && error("Failed to load sequence state")
+    return nothing
 end
 
 # =============================================================================

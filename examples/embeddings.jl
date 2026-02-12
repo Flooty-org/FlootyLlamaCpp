@@ -62,15 +62,12 @@ function main()
     max_parallel = FlootyLlamaCpp.max_parallel_sequences()
     println("  Max parallel sequences: $max_parallel")
 
-    # For embeddings, we want larger context and unified KV cache
-    ctx_params = FlootyLlamaCpp.LibLlama.llama_context_default_params()
+    # For embeddings, we want larger context
     n_ctx = 2048
 
     ctx = FlootyLlamaCpp.create_context(model;
         n_ctx=n_ctx,
-        n_batch=n_ctx,     # Full batch size for efficiency
-        n_ubatch=n_ctx,
-        flash_attn=true
+        n_batch=512
     )
 
     # Check pooling type

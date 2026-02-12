@@ -75,9 +75,7 @@ function main()
     println("[3/5] Creating context with parallel support...")
     ctx = FlootyLlamaCpp.create_context(model;
         n_ctx=n_ctx,
-        n_batch=512,
-        n_ubatch=512,
-        flash_attn=true
+        n_batch=512
     )
 
     max_parallel = FlootyLlamaCpp.max_parallel_sequences()

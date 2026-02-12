@@ -63,17 +63,16 @@ function main()
     n_past = 0
 
     # Create and fill batch
-    batch = FlootyLlamaCpp.LibLlama.llama_batch_init(length(tokens), 0, 1)
+    batch = FlootyLlamaCpp.Batch(length(tokens), 0, 1)
     for (i, token) in enumerate(tokens)
-        FlootyLlamaCpp.LibLlama.common_batch_add(batch, token, i-1, [0], i == length(tokens))
+        FlootyLlamaCpp.batch_add!(batch, token, i-1, [0], i == length(tokens))
     end
 
     # Decode prompt
-    result = FlootyLlamaCpp.LibLlama.llama_decode(ctx1.ptr, batch)
-    result != 0 && error("Failed to decode prompt")
+    FlootyLlamaCpp.decode(ctx1, batch)
     n_past += length(tokens)
 
-    FlootyLlamaCpp.LibLlama.llama_batch_free(batch)
+    FlootyLlamaCpp.free_batch(batch)
     println("  ✓ Prompt processed")
 
     # First run: Generate some tokens
@@ -99,13 +98,12 @@ function main()
         end
 
         # Prepare next batch with single token
-        batch = FlootyLlamaCpp.LibLlama.llama_batch_init(1, 0, 1)
-        FlootyLlamaCpp.LibLlama.common_batch_add(batch, new_token, n_past, [0], true)
+        batch = FlootyLlamaCpp.Batch(1, 0, 1)
+        FlootyLlamaCpp.batch_add!(batch, new_token, n_past, [0], true)
 
-        result = FlootyLlamaCpp.LibLlama.llama_decode(ctx1.ptr, batch)
-        result != 0 && error("Failed to decode token $i")
+        FlootyLlamaCpp.decode(ctx2, batch)
 
-        FlootyLlamaCpp.LibLlama.llama_batch_free(batch)
+        FlootyLlamaCpp.free_batch(batch)
         n_past += 1
     end
     println()
@@ -162,13 +160,12 @@ function main()
         end
 
         # Prepare next batch
-        batch = FlootyLlamaCpp.LibLlama.llama_batch_init(1, 0, 1)
-        FlootyLlamaCpp.LibLlama.common_batch_add(batch, new_token, n_past, [0], true)
+        batch = FlootyLlamaCpp.Batch(1, 0, 1)
+        FlootyLlamaCpp.batch_add!(batch, new_token, n_past, [0], true)
 
-        result = FlootyLlamaCpp.LibLlama.llama_decode(ctx2.ptr, batch)
-        result != 0 && error("Failed to decode token $i")
+        FlootyLlamaCpp.decode(ctx2, batch)
 
-        FlootyLlamaCpp.LibLlama.llama_batch_free(batch)
+        FlootyLlamaCpp.free_batch(batch)
         n_past += 1
     end
     println()
