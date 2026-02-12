@@ -24,7 +24,7 @@ model = FlootyLlamaCpp.load_model(model_path; n_gpu_layers=0)
 println("Model loaded: $model")
 
 # Check if model has a chat template
-template = FlootyLlamaCpp.LibLlama.llama_model_chat_template(model.ptr, nothing)
+template = FlootyLlamaCpp.LibLlama.llama_model_chat_template(model.ptr, C_NULL)
 if template != C_NULL
     println("Model chat template: ", FlootyLlamaCpp.LibLlama.unsafe_string(template))
 else

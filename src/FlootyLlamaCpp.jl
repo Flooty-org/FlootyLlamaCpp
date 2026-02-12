@@ -703,14 +703,14 @@ function apply_chat_template(model::LLamaModel, messages::Vector{ChatMessage};
     buf = Vector{UInt8}(undef, buf_size)
 
     result = LibLlama.llama_chat_apply_template(
-        nothing, chat_ptrs, length(chat_ptrs), add_generation_prompt, buf, Int32(buf_size)
+        C_NULL, chat_ptrs, length(chat_ptrs), add_generation_prompt, buf, Int32(buf_size)
     )
 
     if result < 0
         buf_size = 16384
         buf = Vector{UInt8}(undef, buf_size)
         result = LibLlama.llama_chat_apply_template(
-            nothing, chat_ptrs, length(chat_ptrs), add_generation_prompt, buf, Int32(buf_size)
+            C_NULL, chat_ptrs, length(chat_ptrs), add_generation_prompt, buf, Int32(buf_size)
         )
         if result < 0
             error("Chat template application failed")

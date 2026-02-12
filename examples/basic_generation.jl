@@ -1,6 +1,7 @@
 # Basic text generation example using FlootyLlamaCpp
 
 using FlootyLlamaCpp
+using FlootyLlamaCpp: load_model, create_context, generate, sampler_greedy, sampler_top_k, sampler_top_p, sampler_temperature, sampler_chain, Sampler
 
 # Initialize the backend
 FlootyLlamaCpp.init_backend()
