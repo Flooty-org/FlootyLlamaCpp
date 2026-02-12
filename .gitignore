@@ -1,0 +1,71 @@
+ ```
+# Julia
+Manifest.toml
+*.jl.cov
+*.jl.*.cov
+*.jl.mem
+*.jl.*.mem
+*.jl.prof
+*.jl.*.prof
+deps/deps.jl
+deps/build.jl
+deps/build.log
+deps/downloads/
+deps/usr/
+deps/src/
+
+# Generated artifacts (local tar.gz files)
+artifacts/
+*.tar.gz
+
+# Downloaded binaries and artifacts
+deps/binaries/
+scratchspaces/
+*.dll
+*.so
+*.dylib
+
+# Generated files
+src/LibLlama_generated.jl
+
+# Generator downloads
+gen/include/
+gen/Manifest.toml
+gen/deps/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# OS
+Thumbs.db
+desktop.ini
+
+# Temporary files
+*.tmp
+*.log
+temp/
+tmp/
+
+# Build artifacts
+build/
+dist/
+
+# Test artifacts
+test/Manifest.toml
+
+# Documentation build
+docs/build/
+docs/site/
+
+# Coverage
+coverage/
+*.lcov
+
+# Misc
+*.bak
+*.orig

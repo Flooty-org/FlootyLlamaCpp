@@ -1,0 +1,9 @@
+[[llama_cpp_windows]]
+arch = "x86_64"
+git-tree-sha1 = "76500869b8c19bb971dd28a18b07ebb29b883164"
+os = "windows"
+lazy = true
+
+    [[llama_cpp_windows.download]]
+    sha256 = "4823856ae2828e8f026e3556fcb15bca79be2e1dcdfb697847f6c301bd228575"
+    url = "file://C:/Users/arhik/.julia/dev/FlootyLlamaCpp/llama_cpp.b7992.x86_64-windows.tar.gz"

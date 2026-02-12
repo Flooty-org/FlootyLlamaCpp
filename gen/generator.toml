@@ -1,0 +1,85 @@
+[general]
+library_name = "libllama"
+output_file_path = "../src/LibLlama.jl"
+module_name = "LibLlama"
+jll_pkg_name = "FlootyLlamaCpp"
+prologue_file_path = "./prologue.jl"
+
+# Export prefixes for automatic symbol export
+export_symbol_prefixes = ["llama_", "ggml_"]
+
+# Use deterministic symbol naming
+use_deterministic_symbol = true
+
+# Auto-mutability for structs
+auto_mutability = true
+
+# Output ignore list - symbols to skip
+output_ignorelist = [
+    "LLAMA_FILE_VERSION",
+    "LLAMA_SESSION_MAGIC",
+    "LLAMA_SESSION_VERSION",
+    "GGUF_.*",
+    "ggml_unreachable",
+    "ggml_assert_aligned",
+    "GGML_ASSERT",
+    "GGML_UNREACHABLE",
+    # GGML internal macros that shouldn't be exposed
+    "GGML_TENSOR_LOCALS.*",
+    "GGML_TENSOR_UNARY_OP_LOCALS",
+    "GGML_TENSOR_BINARY_OP_LOCALS",
+    "GGML_TENSOR_TERNARY_OP_LOCALS",
+    "GGML_TENSOR_BINARY_OP_LOCALS01",
+    # Windows C runtime internals
+    "_.*",
+    "__.*",
+    "_wtmpnam_s",
+    "_swprintf_s",
+    "vfwscanf",
+    "fwscanf",
+    "vswscanf",
+    "swscanf",
+    "_vsnprintf_s",
+    "_vsnwprintf_s",
+    "_vsprintf_s",
+    "_snprintf_s",
+    "_sprintf_s",
+    "_sscanf_s",
+    "scanf",
+    "printf",
+    "fprintf",
+    "sprintf",
+    "sscanf",
+    "putchar",
+    "getchar",
+    "fopen",
+    "fclose",
+    "fread",
+    "fwrite",
+    "fseek",
+    "ftell",
+    "feof",
+    "ferror",
+    "clearerr",
+    "rewind",
+    "fflush",
+    "setbuf",
+    "setvbuf",
+    "tmpfile",
+    "tmpnam",
+    "remove",
+    "rename",
+    "perror",
+]
+
+[codegen]
+use_ccall_macro = true
+
+# Library names mapping for different platforms
+[library_names]
+libllama = "llama"
+libggml = "ggml"
+
+[julia_versions]
+# Minimum Julia version
+min = "1.9"
