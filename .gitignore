@@ -69,3 +69,7 @@ coverage/
 # Misc
 *.bak
 *.orig
+*.gguf
+/extract_x86_64_macos
+/extract_x86_64_linux
+/extract_aarch64_macos
