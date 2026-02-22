@@ -106,10 +106,16 @@ function main()
     println("  ✓ Context created")
     println()
 
-    # Create sampler
+    # Create sampler chain
+    # Note: sampler_chain needs a final token-producing sampler (greedy or dist)
+    temp_sampler = FlootyLlamaCpp.sampler_temperature(0.8f0)
+    top_p_sampler = FlootyLlamaCpp.sampler_top_p(0.95f0, 1)
+    greedy_sampler = FlootyLlamaCpp.sampler_greedy()
+
     sampler = FlootyLlamaCpp.sampler_chain([
-        FlootyLlamaCpp.sampler_temperature(0.8f0),
-        FlootyLlamaCpp.sampler_top_p(0.95f0, 1),
+        temp_sampler,
+        top_p_sampler,
+        greedy_sampler,
     ])
 
     prompt = "Write a short poem about technology:"

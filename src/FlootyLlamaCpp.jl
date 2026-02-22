@@ -320,32 +320,36 @@ Add a token to the batch with specific position and sequence IDs.
 function batch_add!(batch::Batch, token::Int32, pos::Int, seq_ids::Vector{Int}, logits::Bool)
     n_tokens = batch.data.n_tokens
     n_tokens >= batch.capacity && error("Batch is full ($n_tokens/$(batch.capacity))")
+    length(seq_ids) > batch.n_seq_max && error("Too many sequence IDs ($(length(seq_ids)) > $(batch.n_seq_max))")
 
     i = Int(n_tokens)
 
-    # Set token
-    token_ptr = Ptr{Int32}(batch.data.token)
-    unsafe_store!(token_ptr + i, token)
+    # Set token - token is Ptr{llama_token} = Ptr{Int32}
+    unsafe_store!(batch.data.token + i, token)
 
-    # Set position
-    pos_ptr = Ptr{Int32}(batch.data.pos)
-    unsafe_store!(pos_ptr + i, Int32(pos))
+    # Set position - pos is Ptr{llama_pos} = Ptr{Int32}
+    unsafe_store!(batch.data.pos + i, Int32(pos))
 
-    # Set n_seq_id
+    # Set n_seq_id - n_seq_id is Ptr{Int32}
     n_seq = length(seq_ids)
-    n_seq_id_ptr = Ptr{Int32}(batch.data.n_seq_id)
-    unsafe_store!(n_seq_id_ptr + i, Int32(n_seq))
+    unsafe_store!(batch.data.n_seq_id + i, Int32(n_seq))
 
-    # Set sequence IDs - write directly to C-allocated memory
-    # seq_id[i] is a pointer to an array of n_seq_max sequence IDs
-    seq_id_ptr = unsafe_load(Ptr{Ptr{Int32}}(batch.data.seq_id) + i)
-    for (j, seq_id) in enumerate(seq_ids)
-        unsafe_store!(seq_id_ptr + (j-1), Int32(seq_id))
+    # Set sequence IDs - seq_id is Ptr{Ptr{llama_seq_id}}
+    # First, load the pointer to the i-th sequence ID array
+    if batch.data.seq_id != C_NULL
+        # Get the pointer to the array of seq_id pointers
+        seq_id_ptr_array = batch.data.seq_id
+        # Load the pointer to the i-th token's seq_id array
+        seq_id_ptr = unsafe_load(seq_id_ptr_array, i + 1)  # 1-based indexing for unsafe_load
+        if seq_id_ptr != C_NULL && n_seq > 0
+            for (j, seq_id) in enumerate(seq_ids)
+                unsafe_store!(seq_id_ptr, Int32(seq_id), j)  # 1-based indexing
+            end
+        end
     end
 
-    # Set logits flag
-    logits_ptr = Ptr{Int8}(batch.data.logits)
-    unsafe_store!(logits_ptr + i, Int8(logits ? 1 : 0))
+    # Set logits flag - logits is Ptr{Int8}
+    unsafe_store!(batch.data.logits + i, Int8(logits ? 1 : 0))
 
     # Update token count in the struct
     batch.data.n_tokens = Int32(i + 1)
@@ -747,6 +751,17 @@ function memory_clear!(mem; preserve_data::Bool=false)
 end
 
 """
+    memory_clear!(ctx::LLamaContext)
+
+Clear the KV cache for a context (convenience method).
+"""
+function memory_clear!(ctx::LLamaContext)
+    ctx.ptr != C_NULL || error("Context has been freed")
+    LibLlama.llama_kv_cache_clear(ctx.ptr)
+    return nothing
+end
+
+"""
     memory_seq_copy!(mem, src_seq_id::Int, dst_seq_id::Int, p0::Int=-1, p1::Int=-1)
 
 Copy a sequence in the KV cache from src to dst.
@@ -869,6 +884,39 @@ Get the maximum number of parallel sequences supported.
 """
 function max_parallel_sequences()
     return Int(LibLlama.llama_max_parallel_sequences())
+end
+
+"""
+    normalize_embedding!(embedding::Vector{Float32})
+
+Normalize an embedding vector to unit length (in-place).
+"""
+function normalize_embedding!(embedding::Vector{Float32})
+    norm = sqrt(sum(x -> x^2, embedding))
+    if norm > 0
+        embedding ./= norm
+    end
+    return embedding
+end
+
+"""
+    cosine_similarity(a::Vector{Float32}, b::Vector{Float32}) -> Float32
+
+Compute the cosine similarity between two embedding vectors.
+Returns a value between -1 and 1, where 1 means identical direction.
+"""
+function cosine_similarity(a::Vector{Float32}, b::Vector{Float32})
+    length(a) == length(b) || error("Embedding dimensions must match")
+
+    dot_product = sum(a[i] * b[i] for i in 1:length(a))
+    norm_a = sqrt(sum(x -> x^2, a))
+    norm_b = sqrt(sum(x -> x^2, b))
+
+    if norm_a > 0 && norm_b > 0
+        return dot_product / (norm_a * norm_b)
+    else
+        return 0.0f0
+    end
 end
 
 # =============================================================================
