@@ -6,7 +6,7 @@
 using Downloads
 using Clang
 using Clang.Generators
-using Clang.LibClang.Clang_jll
+using Clang_jll
 using Pkg.Artifacts
 
 const LLAMA_VERSION = "b7992"
