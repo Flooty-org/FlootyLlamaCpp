@@ -79,13 +79,38 @@ function generate_artifacts()
                 for (root, dirs, files) in walkdir("extract_$(arch)_$(kernel)")
                     for file in files
                         full_path = joinpath(root, file)
+                        # Skip symlinks - only copy actual files
+                        islink(full_path) && continue
                         if endswith(lowercase(file), lib_ext)
-                            # On Windows, copy all DLLs (including ggml.dll, etc.)
-                            # On other platforms, only copy the main library (renamed to standard name)
-                            if kernel == "windows"
-                                cp(full_path, joinpath(build_dir, "lib", file), force=true)
-                            else
-                                cp(full_path, joinpath(build_dir, "lib", lib_name), force=true)
+                            # Copy ALL libraries (llama, ggml, and backends)
+                            cp(full_path, joinpath(build_dir, "lib", file), force=true)
+                        end
+                    end
+                end
+
+                # Create symlinks for all libraries (unversioned and versioned names)
+                if kernel != "windows"
+                    lib_dir = joinpath(build_dir, "lib")
+                    ext = kernel == "macos" ? "dylib" : "so"
+                    for file in readdir(lib_dir)
+                        # Skip if not a file or is a symlink
+                        full_path = joinpath(lib_dir, file)
+                        isfile(full_path) || continue
+                        islink(full_path) && continue
+                        # Match pattern: libNAME.X.Y.Z.ext
+                        m = match(Regex("^(lib[^.]+)\\.(\\d+)\\..*\\.$(ext)\$"), file)
+                        if m !== nothing
+                            lib_name = m.captures[1]  # e.g., "libllama"
+                            major_ver = m.captures[2]  # e.g., "0"
+                            # Create unversioned symlink: libllama.ext -> libllama.X.Y.Z.ext
+                            unversioned = "$(lib_name).$(ext)"
+                            if !isfile(joinpath(lib_dir, unversioned)) && !islink(joinpath(lib_dir, unversioned))
+                                symlink(file, joinpath(lib_dir, unversioned))
+                            end
+                            # Create versioned symlink: libllama.X.ext -> libllama.X.Y.Z.ext
+                            versioned = "$(lib_name).$(major_ver).$(ext)"
+                            if !isfile(joinpath(lib_dir, versioned)) && !islink(joinpath(lib_dir, versioned))
+                                symlink(file, joinpath(lib_dir, versioned))
                             end
                         end
                     end

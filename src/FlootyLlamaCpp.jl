@@ -616,9 +616,18 @@ end
 Create a greedy sampler (always picks the most likely token).
 """
 function sampler_greedy()
-    ptr = LibLlama.llama_sampler_init_greedy()
-    ptr == C_NULL && error("Failed to create greedy sampler")
-    return Sampler(ptr)
+    # Create the greedy sampler
+    greedy_ptr = LibLlama.llama_sampler_init_greedy()
+    greedy_ptr == C_NULL && error("Failed to create greedy sampler")
+    
+    # Create a sampler chain and add the greedy sampler to it
+    params = LibLlama.llama_sampler_chain_default_params()
+    chain_ptr = LibLlama.llama_sampler_chain_init(params)
+    chain_ptr == C_NULL && error("Failed to create sampler chain")
+    
+    LibLlama.llama_sampler_chain_add(chain_ptr, greedy_ptr)
+    
+    return Sampler(chain_ptr)
 end
 
 """

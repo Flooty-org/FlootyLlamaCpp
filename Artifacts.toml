@@ -1,9 +1,40 @@
-[[llama_cpp_windows]]
+[[llama_cpp]]
 arch = "x86_64"
-git-tree-sha1 = "76500869b8c19bb971dd28a18b07ebb29b883164"
+git-tree-sha1 = "bbb289f28d9db7ba345af444281282018bac1092"
+os = "linux"
+lazy = true
+
+    [[llama_cpp.download]]
+    sha256 = "ed50ef0b76417b7e72d7e4e2ac1a137a1c6178a12fad45f2954c02257c7096ec"
+    url = "file:///Users/arhik/.julia/dev/FlootyLlamaCpp/gen/llama_cpp.b7992.x86_64-linux.tar.gz"
+
+[[llama_cpp]]
+arch = "aarch64"
+git-tree-sha1 = "6da537eaef70185163911c3de7557b9bd72a9dea"
+os = "macos"
+lazy = true
+
+    [[llama_cpp.download]]
+    sha256 = "bbf840e5f5c393d3a938256aa74c2dcbe0a5c8cf87781f15ceab7eabdd176b65"
+    url = "file:///Users/arhik/.julia/dev/FlootyLlamaCpp/gen/llama_cpp.b7992.aarch64-macos.tar.gz"
+
+[[llama_cpp]]
+arch = "x86_64"
+git-tree-sha1 = "be91272720a472bf052fbc470c3f9e6580756690"
+os = "macos"
+lazy = true
+
+    [[llama_cpp.download]]
+    sha256 = "754578577a9d80fff6e94e464c4884b88a9e756b4d9702fb2fc4286a880865e0"
+    url = "file:///Users/arhik/.julia/dev/FlootyLlamaCpp/gen/llama_cpp.b7992.x86_64-macos.tar.gz"
+
+[[llama_cpp]]
+arch = "x86_64"
+git-tree-sha1 = "1209604e1e8ffb73b572372c4b4878d41c17e851"
 os = "windows"
 lazy = true
 
-    [[llama_cpp_windows.download]]
-    sha256 = "4823856ae2828e8f026e3556fcb15bca79be2e1dcdfb697847f6c301bd228575"
-    url = "file://C:/Users/arhik/.julia/dev/FlootyLlamaCpp/llama_cpp.b7992.x86_64-windows.tar.gz"
+    [[llama_cpp.download]]
+    sha256 = "ef28bedcaa6eee5f7ecdf27740894b5ed11a3e52c74106d4990ed3ba720ad0a5"
+    url = "file:///Users/arhik/.julia/dev/FlootyLlamaCpp/gen/llama_cpp.b7992.x86_64-windows.tar.gz"
+

@@ -14,15 +14,7 @@ using Pkg.Artifacts
 # Artifact and library path setup - JLL-style
 const _artifact_toml = joinpath(@__DIR__, "..", "Artifacts.toml")
 
-const _art_name = if Sys.iswindows()
-    "llama_cpp_windows"
-elseif Sys.islinux()
-    "llama_cpp_linux"
-elseif Sys.isapple()
-    Sys.ARCH == :aarch64 ? "llama_cpp_macos_arm64" : "llama_cpp_macos_x64"
-else
-    error("Unsupported platform: $(Sys.KERNEL) on $(Sys.ARCH)")
-end
+const _art_name = "llama_cpp"
 
 const _art_hash = artifact_hash(_art_name, _artifact_toml)
 
@@ -34,6 +26,12 @@ end
 ensure_artifact_installed(_art_name, _artifact_toml)
 
 const _art_path = artifact_path(_art_hash)
+
+# Add artifact lib directory to DL_LOAD_PATH for macOS/Linux
+# This helps the dynamic linker find dependent libraries with @rpath
+if !Sys.iswindows()
+    push!(Libdl.DL_LOAD_PATH, joinpath(_art_path, "lib"))
+end
 
 const _libname = if Sys.iswindows()
     "llama.dll"
@@ -101,7 +99,7 @@ mutable struct ggml_backend end
 
 const ggml_backend_t = Ptr{ggml_backend}
 
-const size_t = Culonglong
+const size_t = Culong
 
 mutable struct ggml_tallocr
     buffer::ggml_backend_buffer_t
@@ -711,15 +709,15 @@ function ggml_backend_dev_by_type(type)
 end
 
 function ggml_backend_init_by_name(name, params)
-    @ccall libggml.ggml_backend_init_by_name(name::Ptr{Cchar}, params::Ptr{Cchar})::ggml_backend_t
+    @ccall libllama.ggml_backend_init_by_name(name::Ptr{Cchar}, params::Ptr{Cchar})::ggml_backend_t
 end
 
 function ggml_backend_init_by_type(type, params)
-    @ccall libggml.ggml_backend_init_by_type(type::ggml_backend_dev_type, params::Ptr{Cchar})::ggml_backend_t
+    @ccall libllama.ggml_backend_init_by_type(type::ggml_backend_dev_type, params::Ptr{Cchar})::ggml_backend_t
 end
 
 function ggml_backend_init_best()
-    @ccall libggml.ggml_backend_init_best()::ggml_backend_t
+    @ccall libllama.ggml_backend_init_best()::ggml_backend_t
 end
 
 function ggml_backend_load(path)
@@ -731,11 +729,11 @@ function ggml_backend_unload(reg)
 end
 
 function ggml_backend_load_all()
-    @ccall libggml.ggml_backend_load_all()::Cvoid
+    @ccall libllama.ggml_backend_load_all()::Cvoid
 end
 
 function ggml_backend_load_all_from_path(dir_path)
-    @ccall libggml.ggml_backend_load_all_from_path(dir_path::Ptr{Cchar})::Cvoid
+    @ccall libllama.ggml_backend_load_all_from_path(dir_path::Ptr{Cchar})::Cvoid
 end
 
 mutable struct ggml_backend_sched end
@@ -4307,15 +4305,15 @@ function llama_opt_epoch(lctx, dataset, result_train, result_eval, idata_split, 
     @ccall libllama.llama_opt_epoch(lctx::Ptr{llama_context}, dataset::ggml_opt_dataset_t, result_train::ggml_opt_result_t, result_eval::ggml_opt_result_t, idata_split::int64_t, callback_train::ggml_opt_epoch_callback, callback_eval::ggml_opt_epoch_callback)::Cvoid
 end
 
-const ptrdiff_t = Clonglong
+const ptrdiff_t = Clong
 
 const wchar_t = Cushort
 
 const int16_t = Cshort
 
-const intptr_t = Clonglong
+const intptr_t = Cint
 
-const uintptr_t = Culonglong
+const uintptr_t = Cuint
 
 const intmax_t = Clonglong
 
