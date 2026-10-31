@@ -1,7 +1,7 @@
 using Downloads
 using Tar, SHA, Inflate
 
-const LLAMA_VERSION = "b7992"
+const LLAMA_VERSION = "b12015"
 const BASE_URL = "https://github.com/ggml-org/llama.cpp/releases/download/$(LLAMA_VERSION)"
 
 const KERNELS = ["linux", "macos", "windows"]
@@ -16,6 +16,8 @@ function get_archive_name(kernel, arch)
         return "llama-$(LLAMA_VERSION)-bin-macos-arm64"
     elseif kernel == "windows" && arch == "x86_64"
         return "llama-$(LLAMA_VERSION)-bin-win-cpu-x64"
+    elseif kernel == "linux" && arch == "aarch64"
+        return "llama-$(LLAMA_VERSION)-bin-ubuntu-arm64"
     else
         return nothing
     end
