@@ -16,23 +16,6 @@ const _artifact_toml = joinpath(@__DIR__, "..", "Artifacts.toml")
 
 const _art_name = "llama_cpp"
 
-const _art_hash = artifact_hash(_art_name, _artifact_toml)
-
-if _art_hash === nothing
-    error("Artifact '$(_art_name)' not found in Artifacts.toml.")
-end
-
-# Ensure the artifact is downloaded and extracted
-ensure_artifact_installed(_art_name, _artifact_toml)
-
-const _art_path = artifact_path(_art_hash)
-
-# Add artifact lib directory to DL_LOAD_PATH for macOS/Linux
-# This helps the dynamic linker find dependent libraries with @rpath
-if !Sys.iswindows()
-    push!(Libdl.DL_LOAD_PATH, joinpath(_art_path, "lib"))
-end
-
 const _libname = if Sys.iswindows()
     "llama.dll"
 elseif Sys.isapple()
@@ -49,6 +32,26 @@ else
     "libggml.so"
 end
 
+const _os_name = Sys.islinux() ? "linux" : (Sys.isapple() ? "macos" : (Sys.iswindows() ? "windows" : "unknown"))
+const _gen_tarball = normpath(joinpath(@__DIR__, "..", "gen", "llama_cpp.b11982.$(string(Sys.ARCH))-$_os_name.tar.gz"))
+
+function _extract_gen_lib()
+    isfile(_gen_tarball) || return ""
+    extracted_dir = normpath(joinpath(@__DIR__, "..", "gen", "extracted", string(Sys.ARCH), _os_name))
+    cand = joinpath(extracted_dir, "lib", _libname)
+    if !isfile(cand)
+        try
+            mkpath(extracted_dir)
+            run(`tar -xzf $_gen_tarball -C $extracted_dir`)
+        catch
+            return ""
+        end
+    end
+    isfile(cand) ? cand : ""
+end
+
+const _gen_lib = try _extract_gen_lib() catch; "" end
+
 const _env_lib = strip(get(ENV, "FLOOTYLLAMACPP_LIB", ""))
 
 # Prefer an explicit installation/library path, then any system-wide library,
@@ -56,6 +59,8 @@ const _env_lib = strip(get(ENV, "FLOOTYLLAMACPP_LIB", ""))
 const _resolved_env_lib = if !isempty(_env_lib)
     isfile(_env_lib) ? normpath(_env_lib) :
         isdir(_env_lib) ? normpath(joinpath(_env_lib, _libname)) : ""
+    elseif !isempty(_gen_lib)
+        _gen_lib
     else
         ""
     end
