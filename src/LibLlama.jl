@@ -33,7 +33,7 @@ else
 end
 
 const _os_name = Sys.islinux() ? "linux" : (Sys.isapple() ? "macos" : (Sys.iswindows() ? "windows" : "unknown"))
-const _gen_tarball = normpath(joinpath(@__DIR__, "..", "gen", "llama_cpp.b11982.$(string(Sys.ARCH))-$_os_name.tar.gz"))
+const _gen_tarball = normpath(joinpath(@__DIR__, "..", "gen", "llama_cpp.b12015.$(string(Sys.ARCH))-$_os_name.tar.gz"))
 
 function _extract_gen_lib()
     isfile(_gen_tarball) || return ""
@@ -86,6 +86,8 @@ const _art_path = _need_artifact ? artifact_path(_art_hash2) : ""
 
 if _need_artifact && !Sys.iswindows()
     push!(Libdl.DL_LOAD_PATH, joinpath(_art_path, "lib"))
+elseif !isempty(_resolved_env_lib) && !Sys.iswindows()
+    push!(Libdl.DL_LOAD_PATH, dirname(_resolved_env_lib))
 end
 
 const libllama = if !isempty(_resolved_env_lib)
@@ -118,7 +120,6 @@ const llama_context = Cvoid
 const llama_vocab = Cvoid
 const llama_sampler = Cvoid
 const llama_kv_cache = Cvoid
-const llama_token = Int32
 
 # C standard library types
 const FILE = Cvoid
@@ -126,20 +127,75 @@ const FILE = Cvoid
 # C99 keyword - not used in Julia but may appear in generated code
 const restrict = nothing
 
-# LLAMA file magic constants
-const LLAMA_FILE_MAGIC_GGLA = 0x67676c61
-const LLAMA_FILE_MAGIC_GGSN = 0x6767736e
-const LLAMA_FILE_MAGIC_GGSQ = 0x67677371
-const LLAMA_SESSION_MAGIC = LLAMA_FILE_MAGIC_GGSN
-const LLAMA_STATE_SEQ_MAGIC = LLAMA_FILE_MAGIC_GGSQ
-
 # Export types
-export llama_model, llama_context, llama_vocab, llama_sampler, llama_kv_cache, llama_token, FILE
-export LLAMA_FILE_MAGIC_GGLA, LLAMA_FILE_MAGIC_GGSN, LLAMA_FILE_MAGIC_GGSQ
-export LLAMA_SESSION_MAGIC, LLAMA_STATE_SEQ_MAGIC
+export llama_model, llama_context, llama_vocab, llama_sampler, llama_kv_cache, FILE
 
 # Clang.jl will append generated bindings below this point
 
+
+const int64_t = Clonglong
+
+const uint64_t = Culonglong
+
+const int32_t = Cint
+
+const uint32_t = Cuint
+
+const int16_t = Cshort
+
+const uint16_t = Cushort
+
+const int8_t = Int8
+
+const uint8_t = Cuchar
+
+const ptrdiff_t = Clong
+
+const size_t = Culong
+
+const wchar_t = Cint
+
+const max_align_t = Float64
+
+const int_least64_t = int64_t
+
+const uint_least64_t = uint64_t
+
+const int_fast64_t = int64_t
+
+const uint_fast64_t = uint64_t
+
+const int_least32_t = int32_t
+
+const uint_least32_t = uint32_t
+
+const int_fast32_t = int32_t
+
+const uint_fast32_t = uint32_t
+
+const int_least16_t = int16_t
+
+const uint_least16_t = uint16_t
+
+const int_fast16_t = int16_t
+
+const uint_fast16_t = uint16_t
+
+const int_least8_t = int8_t
+
+const uint_least8_t = uint8_t
+
+const int_fast8_t = int8_t
+
+const uint_fast8_t = uint8_t
+
+const intptr_t = Clong
+
+const uintptr_t = Culong
+
+const intmax_t = Clong
+
+const uintmax_t = Culong
 
 mutable struct ggml_backend_buffer_type end
 
@@ -152,8 +208,6 @@ const ggml_backend_buffer_t = Ptr{ggml_backend_buffer}
 mutable struct ggml_backend end
 
 const ggml_backend_t = Ptr{ggml_backend}
-
-const size_t = Culong
 
 mutable struct ggml_tallocr
     buffer::ggml_backend_buffer_t
@@ -200,10 +254,11 @@ end
     GGML_TYPE_TQ1_0 = 34
     GGML_TYPE_TQ2_0 = 35
     GGML_TYPE_MXFP4 = 39
-    GGML_TYPE_COUNT = 40
+    GGML_TYPE_NVFP4 = 40
+    GGML_TYPE_Q1_0 = 41
+    GGML_TYPE_Q2_0 = 42
+    GGML_TYPE_COUNT = 43
 end
-
-const int64_t = Clonglong
 
 @cenum ggml_op::UInt32 begin
     GGML_OP_NONE = 0
@@ -261,50 +316,55 @@ const int64_t = Clonglong
     GGML_OP_IM2COL = 52
     GGML_OP_IM2COL_BACK = 53
     GGML_OP_IM2COL_3D = 54
-    GGML_OP_CONV_2D = 55
-    GGML_OP_CONV_3D = 56
-    GGML_OP_CONV_2D_DW = 57
-    GGML_OP_CONV_TRANSPOSE_2D = 58
-    GGML_OP_POOL_1D = 59
-    GGML_OP_POOL_2D = 60
-    GGML_OP_POOL_2D_BACK = 61
-    GGML_OP_UPSCALE = 62
-    GGML_OP_PAD = 63
-    GGML_OP_PAD_REFLECT_1D = 64
-    GGML_OP_ROLL = 65
-    GGML_OP_ARANGE = 66
-    GGML_OP_TIMESTEP_EMBEDDING = 67
-    GGML_OP_ARGSORT = 68
-    GGML_OP_TOP_K = 69
-    GGML_OP_LEAKY_RELU = 70
-    GGML_OP_TRI = 71
-    GGML_OP_FILL = 72
-    GGML_OP_FLASH_ATTN_EXT = 73
-    GGML_OP_FLASH_ATTN_BACK = 74
-    GGML_OP_SSM_CONV = 75
-    GGML_OP_SSM_SCAN = 76
-    GGML_OP_WIN_PART = 77
-    GGML_OP_WIN_UNPART = 78
-    GGML_OP_GET_REL_POS = 79
-    GGML_OP_ADD_REL_POS = 80
-    GGML_OP_RWKV_WKV6 = 81
-    GGML_OP_GATED_LINEAR_ATTN = 82
-    GGML_OP_RWKV_WKV7 = 83
-    GGML_OP_SOLVE_TRI = 84
-    GGML_OP_UNARY = 85
-    GGML_OP_MAP_CUSTOM1 = 86
-    GGML_OP_MAP_CUSTOM2 = 87
-    GGML_OP_MAP_CUSTOM3 = 88
-    GGML_OP_CUSTOM = 89
-    GGML_OP_CROSS_ENTROPY_LOSS = 90
-    GGML_OP_CROSS_ENTROPY_LOSS_BACK = 91
-    GGML_OP_OPT_STEP_ADAMW = 92
-    GGML_OP_OPT_STEP_SGD = 93
-    GGML_OP_GLU = 94
-    GGML_OP_COUNT = 95
+    GGML_OP_COL2IM_1D = 55
+    GGML_OP_CONV_2D = 56
+    GGML_OP_CONV_3D = 57
+    GGML_OP_CONV_2D_DW = 58
+    GGML_OP_CONV_TRANSPOSE_2D = 59
+    GGML_OP_POOL_1D = 60
+    GGML_OP_POOL_2D = 61
+    GGML_OP_POOL_2D_BACK = 62
+    GGML_OP_UPSCALE = 63
+    GGML_OP_PAD = 64
+    GGML_OP_PAD_REFLECT_1D = 65
+    GGML_OP_ROLL = 66
+    GGML_OP_ARANGE = 67
+    GGML_OP_TIMESTEP_EMBEDDING = 68
+    GGML_OP_ARGSORT = 69
+    GGML_OP_TOP_K = 70
+    GGML_OP_LEAKY_RELU = 71
+    GGML_OP_TRI = 72
+    GGML_OP_FILL = 73
+    GGML_OP_FLASH_ATTN_EXT = 74
+    GGML_OP_FLASH_ATTN_BACK = 75
+    GGML_OP_SSM_CONV = 76
+    GGML_OP_SSM_SCAN = 77
+    GGML_OP_WIN_PART = 78
+    GGML_OP_WIN_UNPART = 79
+    GGML_OP_GET_REL_POS = 80
+    GGML_OP_ADD_REL_POS = 81
+    GGML_OP_RWKV_WKV6 = 82
+    GGML_OP_GATED_LINEAR_ATTN = 83
+    GGML_OP_RWKV_WKV7 = 84
+    GGML_OP_SOLVE_TRI = 85
+    GGML_OP_GATED_DELTA_NET = 86
+    GGML_OP_LIGHTNING_INDEXER = 87
+    GGML_OP_DSV4_HC_COMB = 88
+    GGML_OP_DSV4_HC_PRE = 89
+    GGML_OP_DSV4_HC_POST = 90
+    GGML_OP_TOP_K_MASK = 91
+    GGML_OP_UNARY = 92
+    GGML_OP_MAP_CUSTOM1 = 93
+    GGML_OP_MAP_CUSTOM2 = 94
+    GGML_OP_MAP_CUSTOM3 = 95
+    GGML_OP_CUSTOM = 96
+    GGML_OP_CROSS_ENTROPY_LOSS = 97
+    GGML_OP_CROSS_ENTROPY_LOSS_BACK = 98
+    GGML_OP_OPT_STEP_ADAMW = 99
+    GGML_OP_OPT_STEP_SGD = 100
+    GGML_OP_GLU = 101
+    GGML_OP_COUNT = 102
 end
-
-const int32_t = Cint
 
 struct ggml_tensor
     type::ggml_type
@@ -408,6 +468,10 @@ function ggml_backend_buft_alloc_buffer(buft, size)
     @ccall libllama.ggml_backend_buft_alloc_buffer(buft::ggml_backend_buffer_type_t, size::size_t)::ggml_backend_buffer_t
 end
 
+function ggml_backend_buft_alloc_buffer_n(buft, tensors, n_tensors)
+    @ccall libllama.ggml_backend_buft_alloc_buffer_n(buft::ggml_backend_buffer_type_t, tensors::Ptr{Ptr{ggml_tensor}}, n_tensors::Cint)::ggml_backend_buffer_t
+end
+
 function ggml_backend_buft_get_alignment(buft)
     @ccall libllama.ggml_backend_buft_get_alignment(buft::ggml_backend_buffer_type_t)::size_t
 end
@@ -418,6 +482,10 @@ end
 
 function ggml_backend_buft_get_alloc_size(buft, tensor)
     @ccall libllama.ggml_backend_buft_get_alloc_size(buft::ggml_backend_buffer_type_t, tensor::Ptr{ggml_tensor})::size_t
+end
+
+function ggml_backend_buft_get_alloc_size_n(buft, tensors, n_tensors)
+    @ccall libllama.ggml_backend_buft_get_alloc_size_n(buft::ggml_backend_buffer_type_t, tensors::Ptr{Ptr{ggml_tensor}}, n_tensors::Cint)::size_t
 end
 
 function ggml_backend_buft_is_host(buft)
@@ -465,8 +533,6 @@ end
 function ggml_backend_buffer_get_alloc_size(buffer, tensor)
     @ccall libllama.ggml_backend_buffer_get_alloc_size(buffer::ggml_backend_buffer_t, tensor::Ptr{ggml_tensor})::size_t
 end
-
-const uint8_t = Cuchar
 
 function ggml_backend_buffer_clear(buffer, value)
     @ccall libllama.ggml_backend_buffer_clear(buffer::ggml_backend_buffer_t, value::uint8_t)::Cvoid
@@ -536,12 +602,28 @@ function ggml_backend_tensor_get_async(backend, tensor, data, offset, size)
     @ccall libllama.ggml_backend_tensor_get_async(backend::ggml_backend_t, tensor::Ptr{ggml_tensor}, data::Ptr{Cvoid}, offset::size_t, size::size_t)::Cvoid
 end
 
+function ggml_backend_tensor_set_2d_async(backend, tensor, data, offset, size, n_copies, stride_tensor, stride_data)
+    @ccall libllama.ggml_backend_tensor_set_2d_async(backend::ggml_backend_t, tensor::Ptr{ggml_tensor}, data::Ptr{Cvoid}, offset::size_t, size::size_t, n_copies::size_t, stride_tensor::size_t, stride_data::size_t)::Cvoid
+end
+
+function ggml_backend_tensor_get_2d_async(backend, tensor, data, offset, size, n_copies, stride_tensor, stride_data)
+    @ccall libllama.ggml_backend_tensor_get_2d_async(backend::ggml_backend_t, tensor::Ptr{ggml_tensor}, data::Ptr{Cvoid}, offset::size_t, size::size_t, n_copies::size_t, stride_tensor::size_t, stride_data::size_t)::Cvoid
+end
+
 function ggml_backend_tensor_set(tensor, data, offset, size)
     @ccall libllama.ggml_backend_tensor_set(tensor::Ptr{ggml_tensor}, data::Ptr{Cvoid}, offset::size_t, size::size_t)::Cvoid
 end
 
 function ggml_backend_tensor_get(tensor, data, offset, size)
     @ccall libllama.ggml_backend_tensor_get(tensor::Ptr{ggml_tensor}, data::Ptr{Cvoid}, offset::size_t, size::size_t)::Cvoid
+end
+
+function ggml_backend_tensor_set_2d(tensor, data, offset, size, n_copies, stride_tensor, stride_data)
+    @ccall libllama.ggml_backend_tensor_set_2d(tensor::Ptr{ggml_tensor}, data::Ptr{Cvoid}, offset::size_t, size::size_t, n_copies::size_t, stride_tensor::size_t, stride_data::size_t)::Cvoid
+end
+
+function ggml_backend_tensor_get_2d(tensor, data, offset, size, n_copies, stride_tensor, stride_data)
+    @ccall libllama.ggml_backend_tensor_get_2d(tensor::Ptr{ggml_tensor}, data::Ptr{Cvoid}, offset::size_t, size::size_t, n_copies::size_t, stride_tensor::size_t, stride_data::size_t)::Cvoid
 end
 
 function ggml_backend_tensor_memset(tensor, value, offset, size)
@@ -617,6 +699,7 @@ end
     GGML_BACKEND_DEVICE_TYPE_GPU = 1
     GGML_BACKEND_DEVICE_TYPE_IGPU = 2
     GGML_BACKEND_DEVICE_TYPE_ACCEL = 3
+    GGML_BACKEND_DEVICE_TYPE_META = 4
 end
 
 struct ggml_backend_dev_caps
@@ -624,6 +707,7 @@ struct ggml_backend_dev_caps
     host_buffer::Bool
     buffer_from_host_ptr::Bool
     events::Bool
+    mmap_support::Bool
 end
 
 mutable struct ggml_backend_dev_props
@@ -704,6 +788,15 @@ end
 function ggml_backend_reg_get_proc_address(reg, name)
     @ccall libllama.ggml_backend_reg_get_proc_address(reg::ggml_backend_reg_t, name::Ptr{Cchar})::Ptr{Cvoid}
 end
+
+# typedef void * ( * ggml_backend_comm_init_t ) ( ggml_backend_t * backends , size_t n_backends )
+const ggml_backend_comm_init_t = Ptr{Cvoid}
+
+# typedef void ( * ggml_backend_comm_free_t ) ( void * comm_ctx )
+const ggml_backend_comm_free_t = Ptr{Cvoid}
+
+# typedef bool ( * ggml_backend_comm_allreduce_tensor_t ) ( void * comm_ctx , struct ggml_tensor * * tensors )
+const ggml_backend_comm_allreduce_tensor_t = Ptr{Cvoid}
 
 # typedef ggml_backend_buffer_type_t ( * ggml_backend_split_buffer_type_t ) ( int main_device , const float * tensor_split )
 const ggml_backend_split_buffer_type_t = Ptr{Cvoid}
@@ -797,6 +890,12 @@ const ggml_backend_sched_t = Ptr{ggml_backend_sched}
 # typedef bool ( * ggml_backend_sched_eval_callback ) ( struct ggml_tensor * t , bool ask , void * user_data )
 const ggml_backend_sched_eval_callback = Ptr{Cvoid}
 
+# typedef bool ( * ggml_backend_sched_copy_callback ) ( ggml_backend_t backend , const struct ggml_tensor * src , struct ggml_tensor * dst , struct ggml_cgraph * graph , void * user_data )
+const ggml_backend_sched_copy_callback = Ptr{Cvoid}
+
+# typedef void ( * ggml_backend_sched_realloc_callback ) ( ggml_backend_sched_t sched , struct ggml_cgraph * graph , bool backend_ids_changed , bool graph_size_changed , void * user_data )
+const ggml_backend_sched_realloc_callback = Ptr{Cvoid}
+
 function ggml_backend_sched_new(backends, bufts, n_backends, graph_size, parallel, op_offload)
     @ccall libllama.ggml_backend_sched_new(backends::Ptr{ggml_backend_t}, bufts::Ptr{ggml_backend_buffer_type_t}, n_backends::Cint, graph_size::size_t, parallel::Bool, op_offload::Bool)::ggml_backend_sched_t
 end
@@ -871,6 +970,44 @@ end
 
 function ggml_backend_sched_set_eval_callback(sched, callback, user_data)
     @ccall libllama.ggml_backend_sched_set_eval_callback(sched::ggml_backend_sched_t, callback::ggml_backend_sched_eval_callback, user_data::Ptr{Cvoid})::Cvoid
+end
+
+function ggml_backend_sched_set_copy_callback(sched, callback, user_data)
+    @ccall libllama.ggml_backend_sched_set_copy_callback(sched::ggml_backend_sched_t, callback::ggml_backend_sched_copy_callback, user_data::Ptr{Cvoid})::Cvoid
+end
+
+function ggml_backend_sched_set_realloc_callback(sched, callback, user_data)
+    @ccall libllama.ggml_backend_sched_set_realloc_callback(sched::ggml_backend_sched_t, callback::ggml_backend_sched_realloc_callback, user_data::Ptr{Cvoid})::Cvoid
+end
+
+@cenum ggml_backend_meta_split_axis::UInt32 begin
+    GGML_BACKEND_SPLIT_AXIS_0 = 0
+    GGML_BACKEND_SPLIT_AXIS_1 = 1
+    GGML_BACKEND_SPLIT_AXIS_2 = 2
+    GGML_BACKEND_SPLIT_AXIS_3 = 3
+    GGML_BACKEND_SPLIT_AXIS_MIRRORED = 10
+    GGML_BACKEND_SPLIT_AXIS_PARTIAL = 11
+    GGML_BACKEND_SPLIT_AXIS_NONE = 98
+    GGML_BACKEND_SPLIT_AXIS_UNKNOWN = 99
+end
+
+function ggml_backend_meta_split_axis_name(split_axis)
+    @ccall libllama.ggml_backend_meta_split_axis_name(split_axis::ggml_backend_meta_split_axis)::Ptr{Cchar}
+end
+
+mutable struct ggml_backend_meta_split_state
+    axis::ggml_backend_meta_split_axis
+    ne::NTuple{256, int64_t}
+    nr::NTuple{16, uint32_t}
+    n_segments::uint32_t
+    ggml_backend_meta_split_state() = new()
+end
+
+# typedef struct ggml_backend_meta_split_state ( * ggml_backend_meta_get_split_state_t ) ( const struct ggml_tensor * tensor , void * userdata )
+const ggml_backend_meta_get_split_state_t = Ptr{Cvoid}
+
+function ggml_backend_meta_device(devs, n_devs, get_split_state, get_split_state_ud)
+    @ccall libllama.ggml_backend_meta_device(devs::Ptr{ggml_backend_dev_t}, n_devs::size_t, get_split_state::ggml_backend_meta_get_split_state_t, get_split_state_ud::Ptr{Cvoid})::ggml_backend_dev_t
 end
 
 mutable struct ggml_backend_graph_copy
@@ -1001,8 +1138,6 @@ end
     GGML_SCHED_PRIO_REALTIME = 3
 end
 
-const uint32_t = Cuint
-
 struct ggml_threadpool_params
     cpumask::NTuple{512, Bool}
     n_threads::Cint
@@ -1128,6 +1263,10 @@ function ggml_cpu_has_sme()
     @ccall libllama.ggml_cpu_has_sme()::Cint
 end
 
+function ggml_cpu_has_sme2()
+    @ccall libllama.ggml_cpu_has_sme2()::Cint
+end
+
 function ggml_cpu_has_riscv_v()
     @ccall libllama.ggml_cpu_has_riscv_v()::Cint
 end
@@ -1212,8 +1351,6 @@ function ggml_cpu_fp32_to_i32(arg1, arg2, arg3)
     @ccall libllama.ggml_cpu_fp32_to_i32(arg1::Ptr{Cfloat}, arg2::Ptr{int32_t}, arg3::int64_t)::Cvoid
 end
 
-const uint16_t = Cushort
-
 const ggml_fp16_t = uint16_t
 
 function ggml_cpu_fp32_to_fp16(arg1, arg2, arg3)
@@ -1234,234 +1371,6 @@ end
 
 function ggml_cpu_bf16_to_fp32(arg1, arg2, arg3)
     @ccall libllama.ggml_cpu_bf16_to_fp32(arg1::Ptr{ggml_bf16_t}, arg2::Ptr{Cfloat}, arg3::int64_t)::Cvoid
-end
-
-mutable struct ggml_opt_dataset end
-
-mutable struct ggml_opt_context end
-
-mutable struct ggml_opt_result end
-
-const ggml_opt_dataset_t = Ptr{ggml_opt_dataset}
-
-const ggml_opt_context_t = Ptr{ggml_opt_context}
-
-const ggml_opt_result_t = Ptr{ggml_opt_result}
-
-@cenum ggml_opt_loss_type::UInt32 begin
-    GGML_OPT_LOSS_TYPE_MEAN = 0
-    GGML_OPT_LOSS_TYPE_SUM = 1
-    GGML_OPT_LOSS_TYPE_CROSS_ENTROPY = 2
-    GGML_OPT_LOSS_TYPE_MEAN_SQUARED_ERROR = 3
-end
-
-function ggml_opt_dataset_init(type_data, type_label, ne_datapoint, ne_label, ndata, ndata_shard)
-    @ccall libllama.ggml_opt_dataset_init(type_data::ggml_type, type_label::ggml_type, ne_datapoint::int64_t, ne_label::int64_t, ndata::int64_t, ndata_shard::int64_t)::ggml_opt_dataset_t
-end
-
-function ggml_opt_dataset_free(dataset)
-    @ccall libllama.ggml_opt_dataset_free(dataset::ggml_opt_dataset_t)::Cvoid
-end
-
-function ggml_opt_dataset_ndata(dataset)
-    @ccall libllama.ggml_opt_dataset_ndata(dataset::ggml_opt_dataset_t)::int64_t
-end
-
-function ggml_opt_dataset_data(dataset)
-    @ccall libllama.ggml_opt_dataset_data(dataset::ggml_opt_dataset_t)::Ptr{ggml_tensor}
-end
-
-function ggml_opt_dataset_labels(dataset)
-    @ccall libllama.ggml_opt_dataset_labels(dataset::ggml_opt_dataset_t)::Ptr{ggml_tensor}
-end
-
-function ggml_opt_dataset_shuffle(opt_ctx, dataset, idata)
-    @ccall libllama.ggml_opt_dataset_shuffle(opt_ctx::ggml_opt_context_t, dataset::ggml_opt_dataset_t, idata::int64_t)::Cvoid
-end
-
-function ggml_opt_dataset_get_batch(dataset, data_batch, labels_batch, ibatch)
-    @ccall libllama.ggml_opt_dataset_get_batch(dataset::ggml_opt_dataset_t, data_batch::Ptr{ggml_tensor}, labels_batch::Ptr{ggml_tensor}, ibatch::int64_t)::Cvoid
-end
-
-function ggml_opt_dataset_get_batch_host(dataset, data_batch, nb_data_batch, labels_batch, ibatch)
-    @ccall libllama.ggml_opt_dataset_get_batch_host(dataset::ggml_opt_dataset_t, data_batch::Ptr{Cvoid}, nb_data_batch::size_t, labels_batch::Ptr{Cvoid}, ibatch::int64_t)::Cvoid
-end
-
-@cenum ggml_opt_build_type::UInt32 begin
-    GGML_OPT_BUILD_TYPE_FORWARD = 10
-    GGML_OPT_BUILD_TYPE_GRAD = 20
-    GGML_OPT_BUILD_TYPE_OPT = 30
-end
-
-@cenum ggml_opt_optimizer_type::UInt32 begin
-    GGML_OPT_OPTIMIZER_TYPE_ADAMW = 0
-    GGML_OPT_OPTIMIZER_TYPE_SGD = 1
-    GGML_OPT_OPTIMIZER_TYPE_COUNT = 2
-end
-
-struct ggml_opt_optimizer_params
-    data::NTuple{28, UInt8}
-end
-
-function Base.getproperty(x::Ptr{ggml_opt_optimizer_params}, f::Symbol)
-    f === :adamw && return Ptr{__JL_Ctag_1}(x + 0)
-    f === :sgd && return Ptr{__JL_Ctag_2}(x + 20)
-    return getfield(x, f)
-end
-
-function Base.getproperty(x::ggml_opt_optimizer_params, f::Symbol)
-    r = Ref{ggml_opt_optimizer_params}(x)
-    ptr = Base.unsafe_convert(Ptr{ggml_opt_optimizer_params}, r)
-    fptr = getproperty(ptr, f)
-    GC.@preserve r unsafe_load(fptr)
-end
-
-function Base.setproperty!(x::Ptr{ggml_opt_optimizer_params}, f::Symbol, v)
-    unsafe_store!(getproperty(x, f), v)
-end
-
-function Base.propertynames(x::ggml_opt_optimizer_params, private::Bool = false)
-    (:adamw, :sgd, if private
-            fieldnames(typeof(x))
-        else
-            ()
-        end...)
-end
-
-# typedef struct ggml_opt_optimizer_params ( * ggml_opt_get_optimizer_params ) ( void * userdata )
-const ggml_opt_get_optimizer_params = Ptr{Cvoid}
-
-function ggml_opt_get_default_optimizer_params(userdata)
-    @ccall libllama.ggml_opt_get_default_optimizer_params(userdata::Ptr{Cvoid})::ggml_opt_optimizer_params
-end
-
-function ggml_opt_get_constant_optimizer_params(userdata)
-    @ccall libllama.ggml_opt_get_constant_optimizer_params(userdata::Ptr{Cvoid})::ggml_opt_optimizer_params
-end
-
-mutable struct ggml_opt_params
-    backend_sched::ggml_backend_sched_t
-    ctx_compute::Ptr{ggml_context}
-    inputs::Ptr{ggml_tensor}
-    outputs::Ptr{ggml_tensor}
-    loss_type::ggml_opt_loss_type
-    build_type::ggml_opt_build_type
-    opt_period::int32_t
-    get_opt_pars::ggml_opt_get_optimizer_params
-    get_opt_pars_ud::Ptr{Cvoid}
-    optimizer::ggml_opt_optimizer_type
-    ggml_opt_params() = new()
-end
-
-function ggml_opt_default_params(backend_sched, loss_type)
-    @ccall libllama.ggml_opt_default_params(backend_sched::ggml_backend_sched_t, loss_type::ggml_opt_loss_type)::ggml_opt_params
-end
-
-function ggml_opt_init(params)
-    @ccall libllama.ggml_opt_init(params::ggml_opt_params)::ggml_opt_context_t
-end
-
-function ggml_opt_free(opt_ctx)
-    @ccall libllama.ggml_opt_free(opt_ctx::ggml_opt_context_t)::Cvoid
-end
-
-function ggml_opt_reset(opt_ctx, optimizer)
-    @ccall libllama.ggml_opt_reset(opt_ctx::ggml_opt_context_t, optimizer::Bool)::Cvoid
-end
-
-function ggml_opt_static_graphs(opt_ctx)
-    @ccall libllama.ggml_opt_static_graphs(opt_ctx::ggml_opt_context_t)::Bool
-end
-
-function ggml_opt_inputs(opt_ctx)
-    @ccall libllama.ggml_opt_inputs(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
-end
-
-function ggml_opt_outputs(opt_ctx)
-    @ccall libllama.ggml_opt_outputs(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
-end
-
-function ggml_opt_labels(opt_ctx)
-    @ccall libllama.ggml_opt_labels(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
-end
-
-function ggml_opt_loss(opt_ctx)
-    @ccall libllama.ggml_opt_loss(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
-end
-
-function ggml_opt_pred(opt_ctx)
-    @ccall libllama.ggml_opt_pred(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
-end
-
-function ggml_opt_ncorrect(opt_ctx)
-    @ccall libllama.ggml_opt_ncorrect(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
-end
-
-function ggml_opt_grad_acc(opt_ctx, node)
-    @ccall libllama.ggml_opt_grad_acc(opt_ctx::ggml_opt_context_t, node::Ptr{ggml_tensor})::Ptr{ggml_tensor}
-end
-
-function ggml_opt_context_optimizer_type(arg1)
-    @ccall libllama.ggml_opt_context_optimizer_type(arg1::ggml_opt_context_t)::ggml_opt_optimizer_type
-end
-
-function ggml_opt_optimizer_name(arg1)
-    @ccall libllama.ggml_opt_optimizer_name(arg1::ggml_opt_optimizer_type)::Ptr{Cchar}
-end
-
-function ggml_opt_result_init()
-    @ccall libllama.ggml_opt_result_init()::ggml_opt_result_t
-end
-
-function ggml_opt_result_free(result)
-    @ccall libllama.ggml_opt_result_free(result::ggml_opt_result_t)::Cvoid
-end
-
-function ggml_opt_result_reset(result)
-    @ccall libllama.ggml_opt_result_reset(result::ggml_opt_result_t)::Cvoid
-end
-
-function ggml_opt_result_ndata(result, ndata)
-    @ccall libllama.ggml_opt_result_ndata(result::ggml_opt_result_t, ndata::Ptr{int64_t})::Cvoid
-end
-
-function ggml_opt_result_loss(result, loss, unc)
-    @ccall libllama.ggml_opt_result_loss(result::ggml_opt_result_t, loss::Ptr{Cdouble}, unc::Ptr{Cdouble})::Cvoid
-end
-
-function ggml_opt_result_pred(result, pred)
-    @ccall libllama.ggml_opt_result_pred(result::ggml_opt_result_t, pred::Ptr{int32_t})::Cvoid
-end
-
-function ggml_opt_result_accuracy(result, accuracy, unc)
-    @ccall libllama.ggml_opt_result_accuracy(result::ggml_opt_result_t, accuracy::Ptr{Cdouble}, unc::Ptr{Cdouble})::Cvoid
-end
-
-function ggml_opt_prepare_alloc(opt_ctx, ctx_compute, gf, inputs, outputs)
-    @ccall libllama.ggml_opt_prepare_alloc(opt_ctx::ggml_opt_context_t, ctx_compute::Ptr{ggml_context}, gf::Ptr{ggml_cgraph}, inputs::Ptr{ggml_tensor}, outputs::Ptr{ggml_tensor})::Cvoid
-end
-
-function ggml_opt_alloc(opt_ctx, backward)
-    @ccall libllama.ggml_opt_alloc(opt_ctx::ggml_opt_context_t, backward::Bool)::Cvoid
-end
-
-function ggml_opt_eval(opt_ctx, result)
-    @ccall libllama.ggml_opt_eval(opt_ctx::ggml_opt_context_t, result::ggml_opt_result_t)::Cvoid
-end
-
-# typedef void ( * ggml_opt_epoch_callback ) ( bool train , // true after training evaluation, false after validation evaluation ggml_opt_context_t opt_ctx , ggml_opt_dataset_t dataset , ggml_opt_result_t result , // result associated with the dataset subsection int64_t ibatch , // number of batches that have been evaluated so far int64_t ibatch_max , // total number of batches in this dataset subsection int64_t t_start_us )
-const ggml_opt_epoch_callback = Ptr{Cvoid}
-
-function ggml_opt_epoch(opt_ctx, dataset, result_train, result_eval, idata_split, callback_train, callback_eval)
-    @ccall libllama.ggml_opt_epoch(opt_ctx::ggml_opt_context_t, dataset::ggml_opt_dataset_t, result_train::ggml_opt_result_t, result_eval::ggml_opt_result_t, idata_split::int64_t, callback_train::ggml_opt_epoch_callback, callback_eval::ggml_opt_epoch_callback)::Cvoid
-end
-
-function ggml_opt_epoch_callback_progress_bar(train, opt_ctx, dataset, result, ibatch, ibatch_max, t_start_us)
-    @ccall libllama.ggml_opt_epoch_callback_progress_bar(train::Bool, opt_ctx::ggml_opt_context_t, dataset::ggml_opt_dataset_t, result::ggml_opt_result_t, ibatch::int64_t, ibatch_max::int64_t, t_start_us::int64_t)::Cvoid
-end
-
-function ggml_opt_fit(backend_sched, ctx_compute, inputs, outputs, dataset, loss_type, optimizer, get_opt_pars, nepoch, nbatch_logical, val_split, silent)
-    @ccall libllama.ggml_opt_fit(backend_sched::ggml_backend_sched_t, ctx_compute::Ptr{ggml_context}, inputs::Ptr{ggml_tensor}, outputs::Ptr{ggml_tensor}, dataset::ggml_opt_dataset_t, loss_type::ggml_opt_loss_type, optimizer::ggml_opt_optimizer_type, get_opt_pars::ggml_opt_get_optimizer_params, nepoch::int64_t, nbatch_logical::int64_t, val_split::Cfloat, silent::Bool)::Cvoid
 end
 
 # typedef void ( * ggml_abort_callback_t ) ( const char * error_message )
@@ -1514,8 +1423,18 @@ end
 mutable struct ggml_object end
 
 @cenum ggml_prec::UInt32 begin
+    GGML_PREC_UNDEFINED = 0
     GGML_PREC_DEFAULT = 0
     GGML_PREC_F32 = 10
+    GGML_PREC_BF16 = 15
+    GGML_PREC_F16 = 20
+    GGML_PREC_Q8 = 30
+    GGML_PREC_Q4 = 40
+end
+
+@cenum ggml_op_hint::UInt32 begin
+    GGML_HINT_NONE = 0
+    GGML_HINT_SRC0_IS_HADAMARD = 1
 end
 
 @cenum ggml_ftype::Int32 begin
@@ -1544,6 +1463,9 @@ end
     GGML_FTYPE_MOSTLY_IQ1_M = 23
     GGML_FTYPE_MOSTLY_BF16 = 24
     GGML_FTYPE_MOSTLY_MXFP4 = 25
+    GGML_FTYPE_MOSTLY_NVFP4 = 26
+    GGML_FTYPE_MOSTLY_Q1_0 = 27
+    GGML_FTYPE_MOSTLY_Q2_0 = 28
 end
 
 @cenum ggml_unary_op::UInt32 begin
@@ -1579,7 +1501,8 @@ end
     GGML_GLU_OP_SWIGLU_OAI = 3
     GGML_GLU_OP_GEGLU_ERF = 4
     GGML_GLU_OP_GEGLU_QUICK = 5
-    GGML_GLU_OP_COUNT = 6
+    GGML_GLU_OP_SWIGLU_CLAMP = 6
+    GGML_GLU_OP_COUNT = 7
 end
 
 @cenum ggml_object_type::UInt32 begin
@@ -1652,7 +1575,7 @@ function ggml_cycles_per_ms()
 end
 
 function ggml_fopen(fname, mode)
-    @ccall libllama.ggml_fopen(fname::Ptr{Cchar}, mode::Ptr{Cchar})::Ptr{FILE}
+    @ccall libllama.ggml_fopen(fname::Ptr{Cchar}, mode::Ptr{Cchar})::Ptr{Cint}
 end
 
 function ggml_print_object(obj)
@@ -1743,6 +1666,10 @@ function ggml_is_empty(tensor)
     @ccall libllama.ggml_is_empty(tensor::Ptr{ggml_tensor})::Bool
 end
 
+function ggml_is_view(tensor)
+    @ccall libllama.ggml_is_view(tensor::Ptr{ggml_tensor})::Bool
+end
+
 function ggml_is_scalar(tensor)
     @ccall libllama.ggml_is_scalar(tensor::Ptr{ggml_tensor})::Bool
 end
@@ -1777,6 +1704,18 @@ end
 
 function ggml_is_contiguous_2(tensor)
     @ccall libllama.ggml_is_contiguous_2(tensor::Ptr{ggml_tensor})::Bool
+end
+
+function ggml_is_contiguous_to_1(tensor)
+    @ccall libllama.ggml_is_contiguous_to_1(tensor::Ptr{ggml_tensor})::Bool
+end
+
+function ggml_is_contiguous_to_2(tensor)
+    @ccall libllama.ggml_is_contiguous_to_2(tensor::Ptr{ggml_tensor})::Bool
+end
+
+function ggml_is_contiguous_to_3(tensor)
+    @ccall libllama.ggml_is_contiguous_to_3(tensor::Ptr{ggml_tensor})::Bool
 end
 
 function ggml_is_contiguously_allocated(tensor)
@@ -2323,6 +2262,10 @@ function ggml_swiglu_oai(ctx, a, b, alpha, limit)
     @ccall libllama.ggml_swiglu_oai(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, alpha::Cfloat, limit::Cfloat)::Ptr{ggml_tensor}
 end
 
+function ggml_swiglu_clamp(ctx, a, b, limit)
+    @ccall libllama.ggml_swiglu_clamp(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, limit::Cfloat)::Ptr{ggml_tensor}
+end
+
 function ggml_norm(ctx, a, eps)
     @ccall libllama.ggml_norm(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, eps::Cfloat)::Ptr{ggml_tensor}
 end
@@ -2359,12 +2302,32 @@ function ggml_rms_norm_back(ctx, a, b, eps)
     @ccall libllama.ggml_rms_norm_back(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, eps::Cfloat)::Ptr{ggml_tensor}
 end
 
+function ggml_prec_set_acc(a, prec)
+    @ccall libllama.ggml_prec_set_acc(a::Ptr{ggml_tensor}, prec::ggml_prec)::Bool
+end
+
+function ggml_prec_set_src(a, prec, idx)
+    @ccall libllama.ggml_prec_set_src(a::Ptr{ggml_tensor}, prec::ggml_prec, idx::Cint)::Bool
+end
+
+function ggml_prec_get_acc(a)
+    @ccall libllama.ggml_prec_get_acc(a::Ptr{ggml_tensor})::ggml_prec
+end
+
+function ggml_prec_get_src(a, idx)
+    @ccall libllama.ggml_prec_get_src(a::Ptr{ggml_tensor}, idx::Cint)::ggml_prec
+end
+
 function ggml_mul_mat(ctx, a, b)
     @ccall libllama.ggml_mul_mat(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
 
 function ggml_mul_mat_set_prec(a, prec)
     @ccall libllama.ggml_mul_mat_set_prec(a::Ptr{ggml_tensor}, prec::ggml_prec)::Cvoid
+end
+
+function ggml_mul_mat_set_hint(a, hint)
+    @ccall libllama.ggml_mul_mat_set_hint(a::Ptr{ggml_tensor}, hint::ggml_op_hint)::Cvoid
 end
 
 function ggml_mul_mat_id(ctx, as, b, ids)
@@ -2519,6 +2482,14 @@ function ggml_diag_mask_zero_inplace(ctx, a, n_past)
     @ccall libllama.ggml_diag_mask_zero_inplace(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, n_past::Cint)::Ptr{ggml_tensor}
 end
 
+function ggml_clamp(ctx, a, min, max)
+    @ccall libllama.ggml_clamp(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, min::Cfloat, max::Cfloat)::Ptr{ggml_tensor}
+end
+
+function ggml_clamp_inplace(ctx, a, min, max)
+    @ccall libllama.ggml_clamp_inplace(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, min::Cfloat, max::Cfloat)::Ptr{ggml_tensor}
+end
+
 function ggml_soft_max(ctx, a)
     @ccall libllama.ggml_soft_max(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
@@ -2591,8 +2562,8 @@ function ggml_rope_multi_back(ctx, a, b, c, n_dims, sections, mode, n_ctx_orig, 
     @ccall libllama.ggml_rope_multi_back(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, c::Ptr{ggml_tensor}, n_dims::Cint, sections::Ptr{Cint}, mode::Cint, n_ctx_orig::Cint, freq_base::Cfloat, freq_scale::Cfloat, ext_factor::Cfloat, attn_factor::Cfloat, beta_fast::Cfloat, beta_slow::Cfloat)::Ptr{ggml_tensor}
 end
 
-function ggml_clamp(ctx, a, min, max)
-    @ccall libllama.ggml_clamp(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, min::Cfloat, max::Cfloat)::Ptr{ggml_tensor}
+function ggml_rope_set_offset(a, n_offs)
+    @ccall libllama.ggml_rope_set_offset(a::Ptr{ggml_tensor}, n_offs::Cint)::Ptr{ggml_tensor}
 end
 
 function ggml_im2col(ctx, a, b, s0, s1, p0, p1, d0, d1, is_2D, dst_type)
@@ -2601,6 +2572,10 @@ end
 
 function ggml_im2col_back(ctx, a, b, ne, s0, s1, p0, p1, d0, d1, is_2D)
     @ccall libllama.ggml_im2col_back(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, ne::Ptr{int64_t}, s0::Cint, s1::Cint, p0::Cint, p1::Cint, d0::Cint, d1::Cint, is_2D::Bool)::Ptr{ggml_tensor}
+end
+
+function ggml_col2im_1d(ctx, a, s0, oc, p0)
+    @ccall libllama.ggml_col2im_1d(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, s0::Cint, oc::Cint, p0::Cint)::Ptr{ggml_tensor}
 end
 
 function ggml_conv_1d(ctx, a, b, s0, p0, d0)
@@ -2778,6 +2753,10 @@ function ggml_flash_attn_ext_get_prec(a)
     @ccall libllama.ggml_flash_attn_ext_get_prec(a::Ptr{ggml_tensor})::ggml_prec
 end
 
+function ggml_flash_attn_ext_set_n_kv_max(a, n_kv_max)
+    @ccall libllama.ggml_flash_attn_ext_set_n_kv_max(a::Ptr{ggml_tensor}, n_kv_max::int32_t)::Cvoid
+end
+
 function ggml_flash_attn_ext_add_sinks(a, sinks)
     @ccall libllama.ggml_flash_attn_ext_add_sinks(a::Ptr{ggml_tensor}, sinks::Ptr{ggml_tensor})::Cvoid
 end
@@ -2790,8 +2769,8 @@ function ggml_ssm_conv(ctx, sx, c)
     @ccall libllama.ggml_ssm_conv(ctx::Ptr{ggml_context}, sx::Ptr{ggml_tensor}, c::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
 
-function ggml_ssm_scan(ctx, s, x, dt, A, B, C, ids)
-    @ccall libllama.ggml_ssm_scan(ctx::Ptr{ggml_context}, s::Ptr{ggml_tensor}, x::Ptr{ggml_tensor}, dt::Ptr{ggml_tensor}, A::Ptr{ggml_tensor}, B::Ptr{ggml_tensor}, C::Ptr{ggml_tensor}, ids::Ptr{ggml_tensor})::Ptr{ggml_tensor}
+function ggml_ssm_scan(ctx, s, x, dt, A, B, C, ids, K)
+    @ccall libllama.ggml_ssm_scan(ctx::Ptr{ggml_context}, s::Ptr{ggml_tensor}, x::Ptr{ggml_tensor}, dt::Ptr{ggml_tensor}, A::Ptr{ggml_tensor}, B::Ptr{ggml_tensor}, C::Ptr{ggml_tensor}, ids::Ptr{ggml_tensor}, K::int64_t)::Ptr{ggml_tensor}
 end
 
 function ggml_win_part(ctx, a, w)
@@ -2836,6 +2815,34 @@ end
 
 function ggml_solve_tri(ctx, a, b, left, lower, uni)
     @ccall libllama.ggml_solve_tri(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, left::Bool, lower::Bool, uni::Bool)::Ptr{ggml_tensor}
+end
+
+function ggml_gated_delta_net(ctx, q, k, v, g, beta, state, K)
+    @ccall libllama.ggml_gated_delta_net(ctx::Ptr{ggml_context}, q::Ptr{ggml_tensor}, k::Ptr{ggml_tensor}, v::Ptr{ggml_tensor}, g::Ptr{ggml_tensor}, beta::Ptr{ggml_tensor}, state::Ptr{ggml_tensor}, K::int64_t)::Ptr{ggml_tensor}
+end
+
+function ggml_lightning_indexer(ctx, q, k, weights, mask)
+    @ccall libllama.ggml_lightning_indexer(ctx::Ptr{ggml_context}, q::Ptr{ggml_tensor}, k::Ptr{ggml_tensor}, weights::Ptr{ggml_tensor}, mask::Ptr{ggml_tensor})::Ptr{ggml_tensor}
+end
+
+function ggml_dsv4_hc_comb(ctx, mixes, scale, base, eps, n_iter)
+    @ccall libllama.ggml_dsv4_hc_comb(ctx::Ptr{ggml_context}, mixes::Ptr{ggml_tensor}, scale::Ptr{ggml_tensor}, base::Ptr{ggml_tensor}, eps::Cfloat, n_iter::int32_t)::Ptr{ggml_tensor}
+end
+
+function ggml_dsv4_hc_pre(ctx, x, weights)
+    @ccall libllama.ggml_dsv4_hc_pre(ctx::Ptr{ggml_context}, x::Ptr{ggml_tensor}, weights::Ptr{ggml_tensor})::Ptr{ggml_tensor}
+end
+
+function ggml_dsv4_hc_pre_gated(ctx, x, gate, scale)
+    @ccall libllama.ggml_dsv4_hc_pre_gated(ctx::Ptr{ggml_context}, x::Ptr{ggml_tensor}, gate::Ptr{ggml_tensor}, scale::Cfloat)::Ptr{ggml_tensor}
+end
+
+function ggml_dsv4_hc_post(ctx, x, residual, post, comb)
+    @ccall libllama.ggml_dsv4_hc_post(ctx::Ptr{ggml_context}, x::Ptr{ggml_tensor}, residual::Ptr{ggml_tensor}, post::Ptr{ggml_tensor}, comb::Ptr{ggml_tensor})::Ptr{ggml_tensor}
+end
+
+function ggml_top_k_mask(ctx, mask, top_k, score, blocks, extra)
+    @ccall libllama.ggml_top_k_mask(ctx::Ptr{ggml_context}, mask::Ptr{ggml_tensor}, top_k::Ptr{ggml_tensor}, score::Ptr{ggml_tensor}, blocks::Ptr{ggml_tensor}, extra::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
 
 # typedef void ( * ggml_custom1_op_t ) ( struct ggml_tensor * dst , const struct ggml_tensor * a , int ith , int nth , void * userdata )
@@ -2904,6 +2911,10 @@ end
 
 function ggml_build_forward_expand(cgraph, tensor)
     @ccall libllama.ggml_build_forward_expand(cgraph::Ptr{ggml_cgraph}, tensor::Ptr{ggml_tensor})::Cvoid
+end
+
+function ggml_build_forward_order(cgraph, tensor)
+    @ccall libllama.ggml_build_forward_order(cgraph::Ptr{ggml_cgraph}, tensor::Ptr{ggml_tensor})::Cvoid
 end
 
 function ggml_build_backward_expand(ctx, cgraph, grad_accs)
@@ -3047,8 +3058,6 @@ mutable struct llama_vocab end
 
 mutable struct llama_model end
 
-mutable struct llama_context end
-
 mutable struct llama_memory_i end
 
 const llama_memory_t = Ptr{llama_memory_i}
@@ -3067,6 +3076,8 @@ const llama_seq_id = int32_t
     LLAMA_VOCAB_TYPE_UGM = 4
     LLAMA_VOCAB_TYPE_RWKV = 5
     LLAMA_VOCAB_TYPE_PLAMO2 = 6
+    LLAMA_VOCAB_TYPE_TEST = 7
+    LLAMA_VOCAB_TYPE_PLAMO3 = 8
 end
 
 @cenum llama_rope_type::Int32 begin
@@ -3136,7 +3147,15 @@ end
     LLAMA_FTYPE_MOSTLY_TQ1_0 = 36
     LLAMA_FTYPE_MOSTLY_TQ2_0 = 37
     LLAMA_FTYPE_MOSTLY_MXFP4_MOE = 38
+    LLAMA_FTYPE_MOSTLY_NVFP4 = 39
+    LLAMA_FTYPE_MOSTLY_Q1_0 = 40
+    LLAMA_FTYPE_MOSTLY_Q2_0 = 41
+    LLAMA_FTYPE_MOSTLY_F8_E4M3 = 42
     LLAMA_FTYPE_GUESSED = 1024
+end
+
+function llama_ftype_name(ftype)
+    @ccall libllama.llama_ftype_name(ftype::llama_ftype)::Ptr{Cchar}
 end
 
 @cenum llama_rope_scaling_type::Int32 begin
@@ -3177,6 +3196,35 @@ end
     LLAMA_SPLIT_MODE_NONE = 0
     LLAMA_SPLIT_MODE_LAYER = 1
     LLAMA_SPLIT_MODE_ROW = 2
+    LLAMA_SPLIT_MODE_TENSOR = 3
+end
+
+@cenum llama_load_mode::Int32 begin
+    LLAMA_LOAD_MODE_AUTO = -1
+    LLAMA_LOAD_MODE_NONE = 0
+    LLAMA_LOAD_MODE_MMAP = 1
+    LLAMA_LOAD_MODE_MLOCK = 2
+    LLAMA_LOAD_MODE_MMAP_MLOCK = 3
+    LLAMA_LOAD_MODE_DIRECT_IO = 4
+end
+
+function llama_load_mode_name(load_mode)
+    @ccall libllama.llama_load_mode_name(load_mode::llama_load_mode)::Ptr{Cchar}
+end
+
+function llama_load_mode_from_str(str)
+    @ccall libllama.llama_load_mode_from_str(str::Ptr{Cchar})::llama_load_mode
+end
+
+@cenum llama_lazy_mode::UInt32 begin
+    LLAMA_LAZY_MODE_OFF = 0
+    LLAMA_LAZY_MODE_AUTO = 1
+    LLAMA_LAZY_MODE_ON = 2
+end
+
+@cenum llama_context_type::UInt32 begin
+    LLAMA_CONTEXT_TYPE_DEFAULT = 0
+    LLAMA_CONTEXT_TYPE_MTP = 1
 end
 
 struct llama_token_data
@@ -3195,8 +3243,6 @@ end
 
 # typedef bool ( * llama_progress_callback ) ( float progress , void * user_data )
 const llama_progress_callback = Ptr{Cvoid}
-
-const int8_t = Int8
 
 mutable struct llama_batch
     n_tokens::int32_t
@@ -3229,6 +3275,11 @@ end
     LLAMA_MODEL_META_KEY_SAMPLING_MIROSTAT = 9
     LLAMA_MODEL_META_KEY_SAMPLING_MIROSTAT_TAU = 10
     LLAMA_MODEL_META_KEY_SAMPLING_MIROSTAT_ETA = 11
+end
+
+@cenum llama_process_type::UInt32 begin
+    LLAMA_PROCESS_TYPE_ENCODE = 0
+    LLAMA_PROCESS_TYPE_DECODE = 1
 end
 
 struct llama_model_kv_override
@@ -3269,24 +3320,25 @@ struct llama_model_tensor_buft_override
     buft::ggml_backend_buffer_type_t
 end
 
-struct llama_model_params
+mutable struct llama_model_params
     devices::Ptr{ggml_backend_dev_t}
     tensor_buft_overrides::Ptr{llama_model_tensor_buft_override}
     n_gpu_layers::int32_t
     split_mode::llama_split_mode
+    load_mode::llama_load_mode
+    lazy_mode::llama_lazy_mode
     main_gpu::int32_t
     tensor_split::Ptr{Cfloat}
     progress_callback::llama_progress_callback
     progress_callback_user_data::Ptr{Cvoid}
     kv_overrides::Ptr{llama_model_kv_override}
     vocab_only::Bool
-    use_mmap::Bool
-    use_direct_io::Bool
-    use_mlock::Bool
     check_tensors::Bool
     use_extra_bufts::Bool
     no_host::Bool
     no_alloc::Bool
+    load_mtp::Bool
+    llama_model_params() = new()
 end
 
 struct llama_sampler_i
@@ -3300,6 +3352,8 @@ struct llama_sampler_i
     backend_accept::Ptr{Cvoid}
     backend_apply::Ptr{Cvoid}
     backend_set_input::Ptr{Cvoid}
+    backend_reset::Ptr{Cvoid}
+    copy_state::Ptr{Cvoid}
 end
 
 const llama_sampler_context_t = Ptr{Cvoid}
@@ -3314,13 +3368,19 @@ struct llama_sampler_seq_config
     sampler::Ptr{llama_sampler}
 end
 
-struct llama_context_params
+mutable struct llama_context end
+
+mutable struct llama_context_params
     n_ctx::uint32_t
     n_batch::uint32_t
     n_ubatch::uint32_t
     n_seq_max::uint32_t
+    n_rs_seq::uint32_t
+    n_outputs_max::uint32_t
+    n_outputs_max_per_seq::uint32_t
     n_threads::int32_t
     n_threads_batch::int32_t
+    ctx_type::llama_context_type
     rope_scaling_type::llama_rope_scaling_type
     pooling_type::llama_pooling_type
     attention_type::llama_attention_type
@@ -3337,6 +3397,7 @@ struct llama_context_params
     cb_eval_user_data::Ptr{Cvoid}
     type_k::ggml_type
     type_v::ggml_type
+    moe_cache_size::size_t
     abort_callback::ggml_abort_callback
     abort_callback_data::Ptr{Cvoid}
     embeddings::Bool
@@ -3347,6 +3408,19 @@ struct llama_context_params
     kv_unified::Bool
     samplers::Ptr{llama_sampler_seq_config}
     n_samplers::size_t
+    ctx_other::Ptr{llama_context}
+    llama_context_params() = new()
+end
+
+struct llama_model_tensor_override
+    pattern::Ptr{Cchar}
+    type::ggml_type
+end
+
+struct llama_model_imatrix_data
+    name::Ptr{Cchar}
+    data::Ptr{Cfloat}
+    size::size_t
 end
 
 mutable struct llama_model_quantize_params
@@ -3359,10 +3433,12 @@ mutable struct llama_model_quantize_params
     only_copy::Bool
     pure::Bool
     keep_split::Bool
-    imatrix::Ptr{Cvoid}
-    kv_overrides::Ptr{Cvoid}
-    tensor_types::Ptr{Cvoid}
-    prune_layers::Ptr{Cvoid}
+    dry_run::Bool
+    imatrix::Ptr{llama_model_imatrix_data}
+    kv_overrides::Ptr{llama_model_kv_override}
+    tt_overrides::Ptr{llama_model_tensor_override}
+    prune_layers::Ptr{int32_t}
+    max_buf_size::size_t
     llama_model_quantize_params() = new()
 end
 
@@ -3382,6 +3458,10 @@ struct llama_chat_message
 end
 
 mutable struct llama_adapter_lora end
+
+function llama_version()
+    @ccall libllama.llama_version()::Ptr{Cchar}
+end
 
 function llama_model_default_params()
     @ccall libllama.llama_model_default_params()::llama_model_params
@@ -3419,12 +3499,23 @@ function llama_detach_threadpool(ctx)
     @ccall libllama.llama_detach_threadpool(ctx::Ptr{llama_context})::Cvoid
 end
 
+# typedef void ( * llama_model_set_tensor_data_t ) ( struct ggml_tensor * tensor , void * userdata )
+const llama_model_set_tensor_data_t = Ptr{Cvoid}
+
+function llama_model_init_from_user(metadata, set_tensor_data, set_tensor_data_ud, params)
+    @ccall libllama.llama_model_init_from_user(metadata::Ptr{Cvoid}, set_tensor_data::llama_model_set_tensor_data_t, set_tensor_data_ud::Ptr{Cvoid}, params::llama_model_params)::Ptr{llama_model}
+end
+
 function llama_load_model_from_file(path_model, params)
     @ccall libllama.llama_load_model_from_file(path_model::Ptr{Cchar}, params::llama_model_params)::Ptr{llama_model}
 end
 
 function llama_model_load_from_file(path_model, params)
     @ccall libllama.llama_model_load_from_file(path_model::Ptr{Cchar}, params::llama_model_params)::Ptr{llama_model}
+end
+
+function llama_model_load_from_file_ptr(file, params)
+    @ccall libllama.llama_model_load_from_file_ptr(file::Ptr{Cint}, params::llama_model_params)::Ptr{llama_model}
 end
 
 function llama_model_load_from_splits(paths, n_paths, params)
@@ -3453,16 +3544,6 @@ end
 
 function llama_free(ctx)
     @ccall libllama.llama_free(ctx::Ptr{llama_context})::Cvoid
-end
-
-@cenum llama_params_fit_status::UInt32 begin
-    LLAMA_PARAMS_FIT_STATUS_SUCCESS = 0
-    LLAMA_PARAMS_FIT_STATUS_FAILURE = 1
-    LLAMA_PARAMS_FIT_STATUS_ERROR = 2
-end
-
-function llama_params_fit(path_model, mparams, cparams, tensor_split, tensor_buft_overrides, margins, n_ctx_min, log_level)
-    @ccall libllama.llama_params_fit(path_model::Ptr{Cchar}, mparams::Ptr{llama_model_params}, cparams::Ptr{llama_context_params}, tensor_split::Ptr{Cfloat}, tensor_buft_overrides::Ptr{llama_model_tensor_buft_override}, margins::Ptr{size_t}, n_ctx_min::uint32_t, log_level::ggml_log_level)::llama_params_fit_status
 end
 
 function llama_time_us()
@@ -3515,6 +3596,10 @@ end
 
 function llama_n_seq_max(ctx)
     @ccall libllama.llama_n_seq_max(ctx::Ptr{llama_context})::uint32_t
+end
+
+function llama_n_rs_seq(ctx)
+    @ccall libllama.llama_n_rs_seq(ctx::Ptr{llama_context})::uint32_t
 end
 
 function llama_n_ctx_train(model)
@@ -3577,6 +3662,10 @@ function llama_model_n_layer(model)
     @ccall libllama.llama_model_n_layer(model::Ptr{llama_model})::int32_t
 end
 
+function llama_model_n_layer_nextn(model)
+    @ccall libllama.llama_model_n_layer_nextn(model::Ptr{llama_model})::int32_t
+end
+
 function llama_model_n_head(model)
     @ccall libllama.llama_model_n_head(model::Ptr{llama_model})::int32_t
 end
@@ -3633,7 +3722,9 @@ function llama_model_desc(model, buf, buf_size)
     @ccall libllama.llama_model_desc(model::Ptr{llama_model}, buf::Ptr{Cchar}, buf_size::size_t)::int32_t
 end
 
-const uint64_t = Culonglong
+function llama_model_ftype(model)
+    @ccall libllama.llama_model_ftype(model::Ptr{llama_model})::llama_ftype
+end
 
 function llama_model_size(model)
     @ccall libllama.llama_model_size(model::Ptr{llama_model})::uint64_t
@@ -3679,6 +3770,10 @@ function llama_adapter_lora_init(model, path_lora)
     @ccall libllama.llama_adapter_lora_init(model::Ptr{llama_model}, path_lora::Ptr{Cchar})::Ptr{llama_adapter_lora}
 end
 
+function llama_adapter_lora_init_from_file_ptr(model, file)
+    @ccall libllama.llama_adapter_lora_init_from_file_ptr(model::Ptr{llama_model}, file::Ptr{Cint})::Ptr{llama_adapter_lora}
+end
+
 function llama_adapter_meta_val_str(adapter, key, buf, buf_size)
     @ccall libllama.llama_adapter_meta_val_str(adapter::Ptr{llama_adapter_lora}, key::Ptr{Cchar}, buf::Ptr{Cchar}, buf_size::size_t)::int32_t
 end
@@ -3707,20 +3802,12 @@ function llama_adapter_get_alora_invocation_tokens(adapter)
     @ccall libllama.llama_adapter_get_alora_invocation_tokens(adapter::Ptr{llama_adapter_lora})::Ptr{llama_token}
 end
 
-function llama_set_adapter_lora(ctx, adapter, scale)
-    @ccall libllama.llama_set_adapter_lora(ctx::Ptr{llama_context}, adapter::Ptr{llama_adapter_lora}, scale::Cfloat)::int32_t
+function llama_set_adapters_lora(ctx, adapters, n_adapters, scales)
+    @ccall libllama.llama_set_adapters_lora(ctx::Ptr{llama_context}, adapters::Ptr{Ptr{llama_adapter_lora}}, n_adapters::size_t, scales::Ptr{Cfloat})::int32_t
 end
 
-function llama_rm_adapter_lora(ctx, adapter)
-    @ccall libllama.llama_rm_adapter_lora(ctx::Ptr{llama_context}, adapter::Ptr{llama_adapter_lora})::int32_t
-end
-
-function llama_clear_adapter_lora(ctx)
-    @ccall libllama.llama_clear_adapter_lora(ctx::Ptr{llama_context})::Cvoid
-end
-
-function llama_apply_adapter_cvec(ctx, data, len, n_embd, il_start, il_end)
-    @ccall libllama.llama_apply_adapter_cvec(ctx::Ptr{llama_context}, data::Ptr{Cfloat}, len::size_t, n_embd::int32_t, il_start::int32_t, il_end::int32_t)::int32_t
+function llama_set_adapter_cvec(ctx, data, len, n_embd, il_start, il_end)
+    @ccall libllama.llama_set_adapter_cvec(ctx::Ptr{llama_context}, data::Ptr{Cfloat}, len::size_t, n_embd::int32_t, il_start::int32_t, il_end::int32_t)::int32_t
 end
 
 function llama_memory_clear(mem, data)
@@ -3853,6 +3940,67 @@ function llama_decode(ctx, batch)
     @ccall libllama.llama_decode(ctx::Ptr{llama_context}, batch::llama_batch)::int32_t
 end
 
+mutable struct llama_batch_ext end
+
+mutable struct llama_embd
+    data::Ptr{Cfloat}
+    n_rows::size_t
+    n_embd::size_t
+    llama_embd() = new()
+end
+
+function llama_batch_ext_init(ctx)
+    @ccall libllama.llama_batch_ext_init(ctx::Ptr{llama_context})::Ptr{llama_batch_ext}
+end
+
+function llama_batch_ext_free(batch)
+    @ccall libllama.llama_batch_ext_free(batch::Ptr{llama_batch_ext})::Cvoid
+end
+
+function llama_batch_ext_clear(batch)
+    @ccall libllama.llama_batch_ext_clear(batch::Ptr{llama_batch_ext})::Cvoid
+end
+
+function llama_batch_ext_add(batch, seq_id)
+    @ccall libllama.llama_batch_ext_add(batch::Ptr{llama_batch_ext}, seq_id::llama_seq_id)::int32_t
+end
+
+function llama_batch_ext_add_token(batch, seq_id, id)
+    @ccall libllama.llama_batch_ext_add_token(batch::Ptr{llama_batch_ext}, seq_id::llama_seq_id, id::llama_token)::int32_t
+end
+
+function llama_batch_ext_add_embd(batch, seq_id, embd)
+    @ccall libllama.llama_batch_ext_add_embd(batch::Ptr{llama_batch_ext}, seq_id::llama_seq_id, embd::llama_embd)::int32_t
+end
+
+function llama_batch_ext_add_seq(batch, idx, seq_id)
+    @ccall libllama.llama_batch_ext_add_seq(batch::Ptr{llama_batch_ext}, idx::int32_t, seq_id::llama_seq_id)::Bool
+end
+
+function llama_batch_ext_set_embd_token(batch, idx, embd)
+    @ccall libllama.llama_batch_ext_set_embd_token(batch::Ptr{llama_batch_ext}, idx::int32_t, embd::llama_embd)::Bool
+end
+
+function llama_batch_ext_set_embd_state(batch, idx, embd)
+    @ccall libllama.llama_batch_ext_set_embd_state(batch::Ptr{llama_batch_ext}, idx::int32_t, embd::llama_embd)::Bool
+end
+
+function llama_batch_ext_set_output_embd(batch, idx, value)
+    @ccall libllama.llama_batch_ext_set_output_embd(batch::Ptr{llama_batch_ext}, idx::int32_t, value::Bool)::Bool
+end
+
+function llama_batch_ext_set_output_logits(batch, idx, value)
+    @ccall libllama.llama_batch_ext_set_output_logits(batch::Ptr{llama_batch_ext}, idx::int32_t, value::Bool)::Bool
+end
+
+function llama_batch_ext_set_pos(batch, idx, pos)
+    @ccall libllama.llama_batch_ext_set_pos(batch::Ptr{llama_batch_ext}, idx::int32_t, pos::Ptr{llama_pos})::Bool
+end
+
+function llama_process(ctx, type, batch)
+    @ccall libllama.llama_process(ctx::Ptr{llama_context}, type::llama_process_type, batch::Ptr{llama_batch_ext})::int32_t
+end
+
 function llama_set_n_threads(ctx, n_threads, n_threads_batch)
     @ccall libllama.llama_set_n_threads(ctx::Ptr{llama_context}, n_threads::int32_t, n_threads_batch::int32_t)::Cvoid
 end
@@ -3871,6 +4019,10 @@ end
 
 function llama_set_causal_attn(ctx, causal_attn)
     @ccall libllama.llama_set_causal_attn(ctx::Ptr{llama_context}, causal_attn::Bool)::Cvoid
+end
+
+function llama_get_causal_attn(ctx)
+    @ccall libllama.llama_get_causal_attn(ctx::Ptr{llama_context})::Bool
 end
 
 function llama_set_warmup(ctx, warmup)
@@ -3991,6 +4143,10 @@ end
 
 function llama_vocab_get_add_sep(vocab)
     @ccall libllama.llama_vocab_get_add_sep(vocab::Ptr{llama_vocab})::Bool
+end
+
+function llama_vocab_get_suppress_tokens(vocab, n_suppress_tokens)
+    @ccall libllama.llama_vocab_get_suppress_tokens(vocab::Ptr{llama_vocab}, n_suppress_tokens::Ptr{int32_t})::Ptr{llama_token}
 end
 
 function llama_vocab_fim_pre(vocab)
@@ -4157,6 +4313,10 @@ function llama_sampler_clone(smpl)
     @ccall libllama.llama_sampler_clone(smpl::Ptr{llama_sampler})::Ptr{llama_sampler}
 end
 
+function llama_sampler_copy(src, dst)
+    @ccall libllama.llama_sampler_copy(src::Ptr{llama_sampler}, dst::Ptr{llama_sampler})::Cvoid
+end
+
 function llama_sampler_free(smpl)
     @ccall libllama.llama_sampler_free(smpl::Ptr{llama_sampler})::Cvoid
 end
@@ -4174,7 +4334,7 @@ function llama_sampler_chain_get(chain, i)
 end
 
 function llama_sampler_chain_n(chain)
-    @ccall libllama.llama_sampler_chain_n(chain::Ptr{llama_sampler})::Cint
+    @ccall libllama.llama_sampler_chain_n(chain::Ptr{llama_sampler})::int32_t
 end
 
 function llama_sampler_chain_remove(chain, i)
@@ -4241,12 +4401,12 @@ function llama_sampler_init_grammar_lazy_patterns(vocab, grammar_str, grammar_ro
     @ccall libllama.llama_sampler_init_grammar_lazy_patterns(vocab::Ptr{llama_vocab}, grammar_str::Ptr{Cchar}, grammar_root::Ptr{Cchar}, trigger_patterns::Ptr{Ptr{Cchar}}, num_trigger_patterns::size_t, trigger_tokens::Ptr{llama_token}, num_trigger_tokens::size_t)::Ptr{llama_sampler}
 end
 
-function llama_sampler_init_penalties(penalty_last_n, penalty_repeat, penalty_freq, penalty_present)
-    @ccall libllama.llama_sampler_init_penalties(penalty_last_n::int32_t, penalty_repeat::Cfloat, penalty_freq::Cfloat, penalty_present::Cfloat)::Ptr{llama_sampler}
+function llama_sampler_init_penalties(n_vocab, penalty_last_n, penalty_repeat, penalty_freq, penalty_present)
+    @ccall libllama.llama_sampler_init_penalties(n_vocab::int32_t, penalty_last_n::int32_t, penalty_repeat::Cfloat, penalty_freq::Cfloat, penalty_present::Cfloat)::Ptr{llama_sampler}
 end
 
-function llama_sampler_init_dry(vocab, n_ctx_train, dry_multiplier, dry_base, dry_allowed_length, dry_penalty_last_n, seq_breakers, num_breakers)
-    @ccall libllama.llama_sampler_init_dry(vocab::Ptr{llama_vocab}, n_ctx_train::int32_t, dry_multiplier::Cfloat, dry_base::Cfloat, dry_allowed_length::int32_t, dry_penalty_last_n::int32_t, seq_breakers::Ptr{Ptr{Cchar}}, num_breakers::size_t)::Ptr{llama_sampler}
+function llama_sampler_init_dry(vocab, dry_multiplier, dry_base, dry_allowed_length, dry_penalty_last_n, seq_breakers, num_breakers)
+    @ccall libllama.llama_sampler_init_dry(vocab::Ptr{llama_vocab}, dry_multiplier::Cfloat, dry_base::Cfloat, dry_allowed_length::int32_t, dry_penalty_last_n::int32_t, seq_breakers::Ptr{Ptr{Cchar}}, num_breakers::size_t)::Ptr{llama_sampler}
 end
 
 function llama_sampler_init_adaptive_p(target, decay, seed)
@@ -4297,6 +4457,8 @@ mutable struct llama_perf_context_data
     n_p_eval::int32_t
     n_eval::int32_t
     n_reused::int32_t
+    n_reallocs_same::int32_t
+    n_reallocs_diff::int32_t
     llama_perf_context_data() = new()
 end
 
@@ -4330,10 +4492,6 @@ function llama_perf_sampler_reset(chain)
     @ccall libllama.llama_perf_sampler_reset(chain::Ptr{llama_sampler})::Cvoid
 end
 
-function llama_memory_breakdown_print(ctx)
-    @ccall libllama.llama_memory_breakdown_print(ctx::Ptr{llama_context})::Cvoid
-end
-
 # typedef bool ( * llama_opt_param_filter ) ( const struct ggml_tensor * tensor , void * userdata )
 const llama_opt_param_filter = Ptr{Cvoid}
 
@@ -4345,9 +4503,9 @@ mutable struct llama_opt_params
     n_ctx_train::uint32_t
     param_filter::llama_opt_param_filter
     param_filter_ud::Ptr{Cvoid}
-    get_opt_pars::ggml_opt_get_optimizer_params
+    get_opt_pars::Cint
     get_opt_pars_ud::Ptr{Cvoid}
-    optimizer_type::ggml_opt_optimizer_type
+    optimizer_type::Cvoid
     llama_opt_params() = new()
 end
 
@@ -4356,48 +4514,20 @@ function llama_opt_init(lctx, model, lopt_params)
 end
 
 function llama_opt_epoch(lctx, dataset, result_train, result_eval, idata_split, callback_train, callback_eval)
-    @ccall libllama.llama_opt_epoch(lctx::Ptr{llama_context}, dataset::ggml_opt_dataset_t, result_train::ggml_opt_result_t, result_eval::ggml_opt_result_t, idata_split::int64_t, callback_train::ggml_opt_epoch_callback, callback_eval::ggml_opt_epoch_callback)::Cvoid
+    @ccall libllama.llama_opt_epoch(lctx::Ptr{llama_context}, dataset::Cint, result_train::Cint, result_eval::Cint, idata_split::int64_t, callback_train::Cint, callback_eval::Cint)::Cvoid
 end
 
-const ptrdiff_t = Clong
+const bool = Cuchar
 
-const wchar_t = Cushort
+const _true = 1
 
-const int16_t = Cshort
+const _false = 0
 
-const intptr_t = Cint
-
-const uintptr_t = Cuint
-
-const intmax_t = Clonglong
-
-const uintmax_t = Culonglong
-
-function freopen(filename, mode, stream)
-    @ccall libllama.freopen(filename::Ptr{Cchar}, mode::Ptr{Cchar}, stream::Ptr{FILE})::Ptr{FILE}
-end
-
-function fgetc(stream)
-    @ccall libllama.fgetc(stream::Ptr{FILE})::Cint
-end
-
-function fputc(c, stream)
-    @ccall libllama.fputc(c::Cint, stream::Ptr{FILE})::Cint
-end
-
-function fputs(s, stream)
-    @ccall libllama.fputs(s::Ptr{Cchar}, stream::Ptr{FILE})::Cint
-end
-
-function puts(s)
-    @ccall libllama.puts(s::Ptr{Cchar})::Cint
-end
-
-function fgets(s, n, stream)
-    @ccall libllama.fgets(s::Ptr{Cchar}, n::Cint, stream::Ptr{FILE})::Ptr{Cchar}
-end
+# Skipping MacroDefinition: NULL ( ( void * ) 0 )
 
 # Skipping MacroDefinition: GGML_BACKEND_API extern
+
+const GGML_BACKEND_META_MAX_DEVICES = 16
 
 # Skipping MacroDefinition: GGML_API extern
 
@@ -4461,47 +4591,17 @@ const LLAMA_FILE_MAGIC_GGSQ = Cuint(0x67677371)
 
 const LLAMA_STATE_SEQ_MAGIC = LLAMA_FILE_MAGIC_GGSQ
 
-const LLAMA_STATE_SEQ_VERSION = 2
+const LLAMA_STATE_SEQ_VERSION = 4
+
+const LLAMA_STATE_SEQ_FLAGS_NONE = 0
 
 const LLAMA_STATE_SEQ_FLAGS_SWA_ONLY = 1
 
 const LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY = 1
 
-const bool = Cuchar
+const LLAMA_STATE_SEQ_FLAGS_ON_DEVICE = 2
 
-const _true = 1
-
-const _false = 0
-
-# Skipping MacroDefinition: NULL ( ( void * ) 0 )
-
-const INT8_MIN = -128
-
-const INT8_MAX = 127
-
-const UINT8_MAX = 255
-
-const INT16_MIN = -32768
-
-const INT16_MAX = 32767
-
-const UINT16_MAX = 65535
-
-const INT32_MIN = -2147483648
-
-const INT32_MAX = 2147483647
-
-const UINT32_MAX = Cuint(4294967295)
-
-const INT64_MIN = -(Clonglong(9223372036854775807)) - 1
-
-const INT64_MAX = Clonglong(9223372036854775807)
-
-const UINT64_MAX = Culonglong(18446744073709551615)
-
-const EOF = -1
-
-const SIZE_MAX = Culonglong(0xffffffffffffffff)
+const LLAMA_DRY_MAX_SEQ_BREAKERS = 64
 
 # exports
 const PREFIXES = ["llama_", "ggml_"]

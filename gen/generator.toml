@@ -11,6 +11,9 @@ export_symbol_prefixes = ["llama_", "ggml_"]
 # Use deterministic symbol naming
 use_deterministic_symbol = true
 
+# Do not emit declarations pulled in from libc/SDK headers
+generate_isystem_symbols = false
+
 # Auto-mutability for structs
 auto_mutability = true
 
@@ -82,4 +85,4 @@ libggml = "ggml"
 
 [julia_versions]
 # Minimum Julia version
-min = "1.9"
+min = "1.12"

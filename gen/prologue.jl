@@ -7,26 +7,7 @@ using Pkg.Artifacts
 # Artifact and library path setup - JLL-style
 const _artifact_toml = joinpath(@__DIR__, "..", "Artifacts.toml")
 
-const _art_name = if Sys.iswindows()
-    "llama_cpp_windows"
-elseif Sys.islinux()
-    "llama_cpp_linux"
-elseif Sys.isapple()
-    Sys.ARCH == :aarch64 ? "llama_cpp_macos_arm64" : "llama_cpp_macos_x64"
-else
-    error("Unsupported platform: $(Sys.KERNEL) on $(Sys.ARCH)")
-end
-
-const _art_hash = artifact_hash(_art_name, _artifact_toml)
-
-if _art_hash === nothing
-    error("Artifact '$(_art_name)' not found in Artifacts.toml.")
-end
-
-# Ensure the artifact is downloaded and extracted
-ensure_artifact_installed(_art_name, _artifact_toml)
-
-const _art_path = artifact_path(_art_hash)
+const _art_name = "llama_cpp"
 
 const _libname = if Sys.iswindows()
     "llama.dll"
@@ -44,14 +25,87 @@ else
     "libggml.so"
 end
 
-# Use lib/ subdirectory (JLL layout)
-const libllama = normpath(joinpath(_art_path, "lib", _libname))
-const libggml = normpath(joinpath(_art_path, "lib", _ggml_libname))
+const _os_name = Sys.islinux() ? "linux" : (Sys.isapple() ? "macos" : (Sys.iswindows() ? "windows" : "unknown"))
+const _gen_tarball = normpath(joinpath(@__DIR__, "..", "gen", "llama_cpp.b12015.$(string(Sys.ARCH))-$_os_name.tar.gz"))
+
+function _extract_gen_lib()
+    isfile(_gen_tarball) || return ""
+    extracted_dir = normpath(joinpath(@__DIR__, "..", "gen", "extracted", string(Sys.ARCH), _os_name))
+    cand = joinpath(extracted_dir, "lib", _libname)
+    if !isfile(cand)
+        try
+            mkpath(extracted_dir)
+            run(`tar -xzf $_gen_tarball -C $extracted_dir`)
+        catch
+            return ""
+        end
+    end
+    isfile(cand) ? cand : ""
+end
+
+const _gen_lib = try _extract_gen_lib() catch; "" end
+
+const _env_lib = strip(get(ENV, "FLOOTYLLAMACPP_LIB", ""))
+
+# Prefer an explicit installation/library path, then any system-wide library,
+# then fall back to the bundled artifact.
+const _resolved_env_lib = if !isempty(_env_lib)
+    isfile(_env_lib) ? normpath(_env_lib) :
+        isdir(_env_lib) ? normpath(joinpath(_env_lib, _libname)) : ""
+    elseif !isempty(_gen_lib)
+        _gen_lib
+    else
+        ""
+    end
+
+const _sys_lib = if isempty(_resolved_env_lib)
+    find_library(_libname, String[])
+    else
+        ""
+    end
+
+const _need_artifact = isempty(_resolved_env_lib) && isempty(_sys_lib)
+
+const _art_hash2 = _need_artifact ? artifact_hash(_art_name, _artifact_toml) : nothing
+
+if _need_artifact
+    if _art_hash2 === nothing
+        error("Artifact '$(_art_name)' not found in Artifacts.toml.")
+    end
+    ensure_artifact_installed(_art_name, _artifact_toml)
+end
+
+const _art_path = _need_artifact ? artifact_path(_art_hash2) : ""
+
+if _need_artifact && !Sys.iswindows()
+    push!(Libdl.DL_LOAD_PATH, joinpath(_art_path, "lib"))
+elseif !isempty(_resolved_env_lib) && !Sys.iswindows()
+    push!(Libdl.DL_LOAD_PATH, dirname(_resolved_env_lib))
+end
+
+const libllama = if !isempty(_resolved_env_lib)
+    _resolved_env_lib
+elseif !isempty(_sys_lib)
+    _sys_lib
+else
+    normpath(joinpath(_art_path, "lib", _libname))
+end
+
+const libggml = if !isempty(_resolved_env_lib) && dirname(_resolved_env_lib) != ""
+    normpath(joinpath(dirname(_resolved_env_lib), _ggml_libname))
+elseif !isempty(_sys_lib)
+    find_library(_ggml_libname, String[])
+else
+    normpath(joinpath(_art_path, "lib", _ggml_libname))
+end
 
 export libllama, libggml
 
-# Check library exists
-@assert isfile(libllama) "Library not found at $libllama. Please ensure artifact is downloaded."
+isfile(libllama) || @warn "Library not found at $libllama. Set FLOOTYLLAMACPP_LIB or install libllama."
+if !isempty(libggml) && !isfile(libggml)
+    @warn "GGML library not found at $libggml."
+end
+
 
 # Forward declarations for opaque pointer types
 const llama_model = Cvoid
@@ -59,7 +113,6 @@ const llama_context = Cvoid
 const llama_vocab = Cvoid
 const llama_sampler = Cvoid
 const llama_kv_cache = Cvoid
-const llama_token = Int32
 
 # C standard library types
 const FILE = Cvoid
@@ -67,16 +120,7 @@ const FILE = Cvoid
 # C99 keyword - not used in Julia but may appear in generated code
 const restrict = nothing
 
-# LLAMA file magic constants
-const LLAMA_FILE_MAGIC_GGLA = 0x67676c61
-const LLAMA_FILE_MAGIC_GGSN = 0x6767736e
-const LLAMA_FILE_MAGIC_GGSQ = 0x67677371
-const LLAMA_SESSION_MAGIC = LLAMA_FILE_MAGIC_GGSN
-const LLAMA_STATE_SEQ_MAGIC = LLAMA_FILE_MAGIC_GGSQ
-
 # Export types
-export llama_model, llama_context, llama_vocab, llama_sampler, llama_kv_cache, llama_token, FILE
-export LLAMA_FILE_MAGIC_GGLA, LLAMA_FILE_MAGIC_GGSN, LLAMA_FILE_MAGIC_GGSQ
-export LLAMA_SESSION_MAGIC, LLAMA_STATE_SEQ_MAGIC
+export llama_model, llama_context, llama_vocab, llama_sampler, llama_kv_cache, FILE
 
 # Clang.jl will append generated bindings below this point

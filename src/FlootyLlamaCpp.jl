@@ -406,28 +406,18 @@ function load_model(path::String; n_gpu_layers::Int=0, use_mmap::Bool=true,
                     use_mlock::Bool=false, vocab_only::Bool=false)
     isfile(path) || error("Model file not found: $path")
 
-    # Get default params and create a new struct with modified values
-    # (structs are immutable in the generated bindings)
-    default_params = LibLlama.llama_model_default_params()
-    params = LibLlama.llama_model_params(
-        default_params.devices,
-        default_params.tensor_buft_overrides,
-        Int32(n_gpu_layers),
-        default_params.split_mode,
-        default_params.main_gpu,
-        default_params.tensor_split,
-        default_params.progress_callback,
-        default_params.progress_callback_user_data,
-        default_params.kv_overrides,
-        vocab_only,
-        use_mmap,
-        default_params.use_direct_io,
-        use_mlock,
-        default_params.check_tensors,
-        default_params.use_extra_bufts,
-        default_params.no_host,
-        default_params.no_alloc
-    )
+    params = LibLlama.llama_model_default_params()
+    params.n_gpu_layers = Int32(n_gpu_layers)
+    params.vocab_only = vocab_only
+    params.load_mode = if use_mmap && use_mlock
+        LibLlama.LLAMA_LOAD_MODE_MMAP_MLOCK
+    elseif use_mmap
+        LibLlama.LLAMA_LOAD_MODE_MMAP
+    elseif use_mlock
+        LibLlama.LLAMA_LOAD_MODE_MLOCK
+    else
+        LibLlama.LLAMA_LOAD_MODE_NONE
+    end
 
     ptr = LibLlama.llama_model_load_from_file(path, params)
 
@@ -448,9 +438,11 @@ function create_context(model::LLamaModel; n_ctx::Int=0, n_batch::Int=512,
                         n_threads::Int=Sys.CPU_THREADS)
     model.ptr != C_NULL || error("Model has been freed")
 
-    # Use default params without modification to avoid struct issues
-    # The C library provides safe defaults for all fields
     params = LibLlama.llama_context_default_params()
+    n_ctx > 0 && (params.n_ctx = Cuint(n_ctx))
+    n_batch > 0 && (params.n_batch = Cuint(n_batch))
+    params.n_threads = Cint(n_threads)
+    params.n_threads_batch = Cint(n_threads)
 
     ptr = LibLlama.llama_init_from_model(model.ptr, params)
 

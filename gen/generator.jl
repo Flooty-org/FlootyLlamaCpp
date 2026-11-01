@@ -9,7 +9,7 @@ using Clang.Generators
 using Clang_jll
 using Pkg.Artifacts
 
-const LLAMA_VERSION = "b7992"
+const LLAMA_VERSION = "b12015"
 const LLAMA_REPO = "ggml-org/llama.cpp"
 const GGML_REPO = "ggml-org/ggml"
 const GEN_DIR = @__DIR__
@@ -67,10 +67,12 @@ Get system include paths for finding standard headers like stdbool.h
 function get_system_include_paths()
     args = String[]
 
-    # Add Clang_jll include path for standard headers
-    clang_include = normpath(Clang_jll.artifact_dir, "include")
-    if isdir(clang_include)
-        push!(args, "-I$(clang_include)")
+    # Add Clang_jll include path for standard headers when the JLL exposes one.
+    if isdefined(Clang_jll, :artifact_dir)
+        clang_include = normpath(Clang_jll.artifact_dir, "include")
+        if isdir(clang_include)
+            push!(args, "-I$(clang_include)")
+        end
     end
 
     # On Windows, try to find MSVC or Windows SDK headers
@@ -100,7 +102,27 @@ function get_system_include_paths()
         end
     end
 
+    try
+        includedir = readchomp(`clang -print-file-name=include`)
+        if isdir(includedir)
+            push!(args, "-I$(includedir)")
+        end
+    catch
+    end
+
     return args
+end
+
+
+
+function sanitize_generated_bindings(path)
+    text = read(path, String)
+    first_macro = findfirst("const INT64_MAX =", text)
+    first_ggml = findfirst("# Skipping MacroDefinition: GGML_BACKEND_API extern", text)
+    if first_macro !== nothing && first_ggml !== nothing && first(first_macro) < first(first_ggml)
+        text = text[1:first(first_macro)-1] * text[first(first_ggml):end]
+        write(path, text)
+    end
 end
 
 """
@@ -137,8 +159,8 @@ function generate_bindings()
 
     # Add include directories - local headers first to override system
     push!(args, "-I$(include_dir)")
-    # System headers disabled - we provide minimal local versions
-    # to avoid parsing complex system headers that Clang.jl can't handle
+    # Clang/resource and platform SDK includes are still needed for stdbool.h etc.
+    append!(args, get_system_include_paths())
 
     # Define macros to help parsing
     push!(args, "-D__STDC_LIMIT_MACROS")
@@ -192,8 +214,10 @@ function generate_bindings()
     println("\nCreating generator context...")
     ctx = create_context(header_files, args, options)
 
-    println("Building bindings...")
-    build!(ctx)
+    println("Building bindings (code gen)...")
+    build!(ctx, BUILDSTAGE_NO_PRINTING)
+    build!(ctx, BUILDSTAGE_PRINTING_ONLY)
+    sanitize_generated_bindings(output_file)
 
     println("\n✓ Bindings generated successfully!")
     println("  Output: $(output_file)")
