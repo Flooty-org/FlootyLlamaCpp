@@ -7,8 +7,10 @@ using Pkg.Artifacts
 # Export high-level API
 export LLamaModel, LLamaContext, Sampler, ChatMessage, Batch
 export load_model, generate, tokenize, detokenize, apply_chat_template
-export sampler_greedy, sampler_top_k, sampler_top_p, sampler_temperature, sampler_chain
+export sampler_greedy, sampler_dist, sampler_top_k, sampler_top_p
+export sampler_min_p, sampler_temperature, sampler_penalties, sampler_chain
 export init_backend, free_backend, system_info, supports_gpu_offload
+export hardware_backend, recommended_gpu_layers
 export llama_cpp_artifact_name, llama_cpp_artifact_dir
 
 # Export KV cache and memory management
@@ -26,6 +28,35 @@ export state_seq_size, save_seq_state, load_seq_state!
 # Export batch operations
 export batch_add!, batch_clear!, batch_get_one, decode, free_batch
 
+
+function _has_cuda()
+    Sys.islinux() || return false
+    (isfile("/etc/nv_tegra_release") || isfile("/proc/driver/nvidia/version")) && return true
+    return !isempty(Libdl.find_library(["libcuda.so.1", "libcuda.so"]))
+end
+
+"""
+    hardware_backend() -> Symbol
+
+Get the preferred GPU backend for the current hardware: `:metal` on macOS,
+`:cuda` on Linux systems with an NVIDIA driver, or `:cpu`.
+"""
+function hardware_backend()
+    if Sys.isapple()
+        return :metal
+    elseif _has_cuda()
+        return :cuda
+    end
+    return :cpu
+end
+
+"""
+    recommended_gpu_layers() -> Int
+
+Get the default number of layers to offload: all layers on Metal or CUDA,
+none on CPU-only systems.
+"""
+recommended_gpu_layers() = hardware_backend() === :cpu ? 0 : -1
 
 """
     llama_cpp_artifact_name()
@@ -79,6 +110,7 @@ function init_backend()
     # The artifact should already be handled by LibLlama's const libllama
     # This function now just initializes the backend
     @info "Initializing llama.cpp backend..."
+    @info "Hardware backend: $(hardware_backend()) (default GPU layers: $(recommended_gpu_layers()))"
 
     # Verify the library exists
     if !isfile(LibLlama.libllama)
@@ -124,6 +156,10 @@ function init_backend()
 
     # Initialize llama backend
     LibLlama.llama_backend_init()
+
+    if hardware_backend() !== :cpu && !supports_gpu_offload()
+        @warn "Hardware backend is $(hardware_backend()), but this llama.cpp build lacks GPU offload support"
+    end
 
     @info "Backend initialized successfully"
 
@@ -390,20 +426,23 @@ end
 # =============================================================================
 
 """
-    load_model(path::String; n_gpu_layers::Int=0, use_mmap::Bool=true,
-               use_mlock::Bool=false, vocab_only::Bool=false)
+    load_model(path::String; n_gpu_layers::Int=recommended_gpu_layers(),
+               use_mmap::Bool=true, use_mlock::Bool=false,
+               vocab_only::Bool=false)
 
 Load a GGUF model from file using the artifact-provided llama library.
 
 # Arguments
 - `path`: Path to the GGUF model file
-- `n_gpu_layers`: Number of layers to offload to GPU (-1 for all)
+- `n_gpu_layers`: Number of layers to offload to GPU (-1 for all); defaults to
+  all layers on Metal/CUDA hardware and none on CPU-only systems
 - `use_mmap`: Use memory mapping
 - `use_mlock`: Force system to keep model in RAM
 - `vocab_only`: Only load the vocabulary, not weights
 """
-function load_model(path::String; n_gpu_layers::Int=0, use_mmap::Bool=true,
-                    use_mlock::Bool=false, vocab_only::Bool=false)
+function load_model(path::String; n_gpu_layers::Int=recommended_gpu_layers(),
+                    use_mmap::Bool=true, use_mlock::Bool=false,
+                    vocab_only::Bool=false)
     isfile(path) || error("Model file not found: $path")
 
     params = LibLlama.llama_model_default_params()
@@ -656,6 +695,34 @@ function sampler_top_p(p::Float32, min_keep::Int=1)
 end
 
 """
+    sampler_min_p(p::Float32, min_keep::Int=1) -> Sampler
+
+Create a min-p sampler.
+"""
+function sampler_min_p(p::Float32, min_keep::Int=1)
+    ptr = LibLlama.llama_sampler_init_min_p(p, UInt(min_keep))
+    ptr == C_NULL && error("Failed to create min-p sampler")
+    return Sampler(ptr)
+end
+
+"""
+    sampler_penalties(n_vocab::Int; last_n::Int=64, repeat_penalty=1.0f0,
+                      frequency_penalty=0.0f0, presence_penalty=0.0f0) -> Sampler
+
+Create a penalty sampler.
+"""
+function sampler_penalties(n_vocab::Int; last_n::Int=64,
+                           repeat_penalty::Float32=1.0f0,
+                           frequency_penalty::Float32=0.0f0,
+                           presence_penalty::Float32=0.0f0)
+    ptr = LibLlama.llama_sampler_init_penalties(
+        Int32(n_vocab), Int32(last_n), repeat_penalty,
+        frequency_penalty, presence_penalty)
+    ptr == C_NULL && error("Failed to create penalties sampler")
+    return Sampler(ptr)
+end
+
+"""
     sampler_temperature(t::Float32) -> Sampler
 
 Create a temperature sampler.
@@ -758,7 +825,7 @@ Clear the KV cache for a context (convenience method).
 """
 function memory_clear!(ctx::LLamaContext)
     ctx.ptr != C_NULL || error("Context has been freed")
-    LibLlama.llama_kv_cache_clear(ctx.ptr)
+    LibLlama.llama_memory_clear(LibLlama.llama_get_memory(ctx.ptr), false)
     return nothing
 end
 

@@ -10,6 +10,16 @@ lazy = true
 
 [[llama_cpp]]
 arch = "aarch64"
+git-tree-sha1 = "2f9222c49cc44b1b519a28ff787afc0d3f667adf"
+os = "linux"
+lazy = true
+
+    [[llama_cpp.download]]
+    sha256 = "05cea66d6295494013d89d2b54ebdb14aef3b051eb23e5455aae86e774aa9d13"
+    url = "file:///home/arhik/.julia/dev/FlootyLlamaCpp/gen/llama_cpp.b12015.aarch64-linux.tar.gz"
+
+[[llama_cpp]]
+arch = "aarch64"
 git-tree-sha1 = "3c129bc5a6651fc92988ccd8b1592cb563eb254f"
 os = "macos"
 lazy = true

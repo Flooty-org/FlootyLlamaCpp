@@ -25,6 +25,15 @@ using Test
         @test isdefined(FlootyLlamaCpp, :apply_chat_template)
         @test isdefined(FlootyLlamaCpp, :system_info)
         @test isdefined(FlootyLlamaCpp, :supports_gpu_offload)
+        @test isdefined(FlootyLlamaCpp, :hardware_backend)
+        @test isdefined(FlootyLlamaCpp, :recommended_gpu_layers)
+    end
+
+    @testset "Hardware specialization" begin
+        backend = FlootyLlamaCpp.hardware_backend()
+        @test backend in (:metal, :cuda, :cpu)
+        @test FlootyLlamaCpp.recommended_gpu_layers() ==
+              (backend === :cpu ? 0 : -1)
     end
 
     @testset "Samplers defined" begin
@@ -34,6 +43,7 @@ using Test
         @test isdefined(FlootyLlamaCpp, :sampler_top_p)
         @test isdefined(FlootyLlamaCpp, :sampler_min_p)
         @test isdefined(FlootyLlamaCpp, :sampler_temperature)
+        @test isdefined(FlootyLlamaCpp, :sampler_penalties)
         @test isdefined(FlootyLlamaCpp, :sampler_chain)
     end
 
@@ -41,11 +51,5 @@ using Test
         msg = FlootyLlamaCpp.ChatMessage("user", "Hello")
         @test msg.role == "user"
         @test msg.content == "Hello"
-    end
-
-    @testset "Binary management" begin
-        @test isdefined(FlootyLlamaCpp.binaries, :ensure_binaries_installed)
-        @test isdefined(FlootyLlamaCpp.binaries, :get_llama_dll_path)
-        @test isdefined(FlootyLlamaCpp.binaries, :isllama_available)
     end
 end
