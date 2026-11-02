@@ -585,7 +585,9 @@ Generate text from a prompt.
 function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                   sampler::Union{Sampler,Nothing}=nothing,
                   callback::Union{Function,Nothing}=nothing,
-                  stop_tokens::Vector{Int32}=Int32[])
+                  stop_tokens::Vector{Int32}=Int32[],
+                  add_special::Bool=true,
+                  parse_special::Bool=false)
     ctx.ptr != C_NULL || error("Context has been freed")
 
     vocab = LibLlama.llama_model_get_vocab(ctx.model.ptr)
@@ -594,7 +596,9 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         sampler = sampler_greedy()
     end
 
-    prompt_tokens = tokenize(ctx.model, prompt)
+    prompt_tokens = tokenize(ctx.model, prompt;
+                             add_special = add_special,
+                             parse_special = parse_special)
     n_batch = Int32(min(length(prompt_tokens), ctx.n_batch))
 
     for i in 1:n_batch:length(prompt_tokens)
@@ -614,7 +618,7 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         new_token_id = LibLlama.llama_sampler_sample(sampler.ptr, ctx.ptr, Int32(-1))
 
         if new_token_id == LibLlama.LLAMA_TOKEN_NULL ||
-           new_token_id == LibLlama.llama_vocab_eos(vocab) ||
+           LibLlama.llama_vocab_is_eog(vocab, new_token_id) ||
            new_token_id in stop_tokens
             break
         end
@@ -776,19 +780,22 @@ function apply_chat_template(model::LLamaModel, messages::Vector{ChatMessage};
     buf_size = 4096
     buf = Vector{UInt8}(undef, buf_size)
 
+    tmpl = LibLlama.llama_model_chat_template(model.ptr, C_NULL)
     result = LibLlama.llama_chat_apply_template(
-        C_NULL, chat_ptrs, length(chat_ptrs), add_generation_prompt, buf, Int32(buf_size)
+        tmpl, chat_ptrs, length(chat_ptrs), add_generation_prompt, buf, Int32(buf_size)
     )
 
     if result < 0
-        buf_size = 16384
+        error("Chat template application failed")
+    elseif result >= buf_size
+        # llama.cpp returns the required buffer size when the supplied one is
+        # too small; it does not always report a negative error.
+        buf_size = result + 1
         buf = Vector{UInt8}(undef, buf_size)
         result = LibLlama.llama_chat_apply_template(
-            C_NULL, chat_ptrs, length(chat_ptrs), add_generation_prompt, buf, Int32(buf_size)
+            tmpl, chat_ptrs, length(chat_ptrs), add_generation_prompt, buf, Int32(buf_size)
         )
-        if result < 0
-            error("Chat template application failed")
-        end
+        result < 0 && error("Chat template application failed")
     end
 
     return String(buf[1:result])
