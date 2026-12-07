@@ -30,9 +30,8 @@ function __init__()
         joinpath(@__DIR__, "..", "shim"),
         # Current directory
         pwd(),
-        # System library paths
-        "/usr/local/lib",
-        "/usr/lib",
+        # Platform library search paths
+        Libdl.dllpath()...,
     ]
 
     for path in search_paths

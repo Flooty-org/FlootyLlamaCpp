@@ -64,10 +64,13 @@ function _shim_lib()
                     SHIM_STATE[] = true
                     return SHIM_LIB[]
                 catch e
-                    @warn "FlootyLlamaCpp: chat shim load failed" path exception = e
+                    println(stderr, "[shim] load failed path=", path, " err=", sprint(showerror, e))
                 end
+            else
+                println(stderr, "[shim] missing path=", path)
             end
         end
+        println(stderr, "[shim] disabled env=", get(ENV, "FLOOTYLLAMACPP_SHIM", "1"))
         SHIM_STATE[] = false
         return nothing
     end
@@ -701,15 +704,26 @@ function tokenize(model::LLamaModel, text::String; add_special::Bool=true,
     vocab = LibLlama.llama_model_get_vocab(model.ptr)
     vocab == C_NULL && error("Failed to get vocabulary")
 
-    n_tokens_max = length(text) + 2
+    # Use BYTE length (ncodeunits), not character length: llama_tokenize takes a
+    # byte length. Passing `length(text)` truncates any prompt containing
+    # multibyte chars (—, …, →, CJK, emoji) at the tail — which cuts the
+    # generation-prompt prefill and makes the model emit control-token garbage.
+    n_bytes = ncodeunits(text)
+    n_tokens_max = n_bytes + 4
     tokens = Vector{LibLlama.llama_token}(undef, n_tokens_max)
 
     result = LibLlama.llama_tokenize(
-        vocab, text, Int32(length(text)), tokens, Int32(n_tokens_max), add_special, parse_special
+        vocab, text, Int32(n_bytes), tokens, Int32(n_tokens_max), add_special, parse_special
     )
 
     if result < 0
-        error("Tokenization failed")
+        # llama.cpp returns the (negative) required capacity; grow and retry.
+        need = -result
+        resize!(tokens, need)
+        result = LibLlama.llama_tokenize(
+            vocab, text, Int32(n_bytes), tokens, Int32(need), add_special, parse_special
+        )
+        result < 0 && error("Tokenization failed")
     end
 
     return tokens[1:result]
@@ -836,44 +850,19 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
     prompt_tokens = tokenize(ctx.model, prompt;
                              add_special = add_special,
                              parse_special = parse_special)
-    # Position/sequence-aware prefill via llama.cpp's safe extended batch API.
-    # `n_past` tokens (prefix) are assumed already in `seq_id`'s KV.
-    n_past = clamp(Int(n_past), 0, length(prompt_tokens))
-    if restore_state !== nothing
-        try
-            memory_seq_remove!(get_memory(ctx), seq_id, 0, -1)
-            load_seq_state!(ctx, restore_state, seq_id)
-        catch e
-            @debug "restore_state failed" exception = e
-        end
-    end
-    n_batch = max(1, Int(ctx.n_batch))
-    let bext = LibLlama.llama_batch_ext_init(ctx.ptr)
-        try
-            pos = n_past
-            start_idx = n_past + 1
-            while start_idx <= length(prompt_tokens)
-                stop = min(length(prompt_tokens), start_idx + n_batch - 1)
-                LibLlama.llama_batch_ext_clear(bext)
-                for i in start_idx:stop
-                    idx = LibLlama.llama_batch_ext_add_token(bext, Int32(seq_id), prompt_tokens[i])
-                    idx < 0 && error("llama_batch_ext_add_token failed: $idx")
-                    pv = Int32(pos)
-                    LibLlama.llama_batch_ext_set_pos(bext, idx, Ref(pv))
-                    LibLlama.llama_batch_ext_set_output_logits(bext, idx, i == length(prompt_tokens))
-                    pos += 1
-                end
-                r = LibLlama.llama_process(ctx.ptr, LibLlama.LLAMA_PROCESS_TYPE_DECODE, bext)
-                r != 0 && error("llama_process (prefill) failed: $r")
-                start_idx = stop + 1
-            end
-        finally
-            LibLlama.llama_batch_ext_free(bext)
+    n_batch = Int32(min(length(prompt_tokens), ctx.n_batch))
+
+    for i in 1:n_batch:length(prompt_tokens)
+        n_tokens = Int32(min(n_batch, length(prompt_tokens) - i + 1))
+        batch_tokens = prompt_tokens[i:(i + n_tokens - 1)]
+        batch = LibLlama.llama_batch_get_one(batch_tokens, n_tokens)
+
+        result = LibLlama.llama_decode(ctx.ptr, batch)
+        if result != 0
+            error("llama_decode failed with code $result")
         end
     end
     on_prefilled === nothing || on_prefilled(seq_id)
-    gen_pos = length(prompt_tokens)
-    gbext = LibLlama.llama_batch_ext_init(ctx.ptr)
 
     output_text = IOBuffer()
 
@@ -1046,21 +1035,12 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
             end
         end
 
-        LibLlama.llama_batch_ext_clear(gbext)
-        gidx = LibLlama.llama_batch_ext_add_token(gbext, Int32(seq_id), new_token_id)
-        gpv = Int32(gen_pos)
-        gen_pos += 1
-        if gidx < 0
-            break
-        end
-        LibLlama.llama_batch_ext_set_pos(gbext, gidx, Ref(gpv))
-        LibLlama.llama_batch_ext_set_output_logits(gbext, gidx, true)
-        if LibLlama.llama_process(ctx.ptr, LibLlama.LLAMA_PROCESS_TYPE_DECODE, gbext) != 0
+        batch = LibLlama.llama_batch_get_one([new_token_id], Int32(1))
+        result = LibLlama.llama_decode(ctx.ptr, batch)
+        if result != 0
             break
         end
     end
-
-    LibLlama.llama_batch_ext_free(gbext)
 
     if !isempty(utf8_pending)
         text = String(copy(utf8_pending))
