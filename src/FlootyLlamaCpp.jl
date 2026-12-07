@@ -90,13 +90,13 @@ function _shim_take(p::Ptr{UInt8})
     return s
 end
 
-function _shim_step(h::Ptr{Cvoid}, text::AbstractString; partial::Bool)
+function _shim_step(h::Ptr{Cvoid}, token::Integer; partial::Bool)
     h == C_NULL && return (reason = "", content = "", tools = "")
     lib = SHIM_LIB[]::Ptr{Cvoid}
     r = Ref{Ptr{UInt8}}(C_NULL); c = Ref{Ptr{UInt8}}(C_NULL); t = Ref{Ptr{UInt8}}(C_NULL)
     ccall(Libdl.dlsym(lib, :flooty_chat_step), Cvoid,
-          (Ptr{Cvoid}, Cstring, Cint, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}),
-          h, text, Cint(partial ? 1 : 0), r, c, t)
+          (Ptr{Cvoid}, Cint, Cint, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}),
+          h, Cint(token), Cint(partial ? 1 : 0), r, c, t)
     return (reason = _shim_take(r[]), content = _shim_take(c[]), tools = _shim_take(t[]))
 end
 
@@ -928,6 +928,29 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         return callback(text)
     end
 
+    # Emit one shim step's deltas (reasoning -> on_thinking, content/tools ->
+    # callback). Content is also appended to output_text so the return value is
+    # the answer text.
+    function emit_shim(st)
+        if !isempty(st.reason)
+            emit_thinking(st.reason) || return false
+        end
+        if !isempty(st.content)
+            write(output_text, st.content)
+            emit_content(st.content) || return false
+        end
+        for arg in split(st.tools, '\n')
+            isempty(arg) && continue
+            if on_tool_call !== nothing
+                on_tool_call(String(arg))
+            else
+                write(output_text, TOOL_CALL_OPEN * String(arg) * TOOL_CALL_CLOSE)
+                emit_content(TOOL_CALL_OPEN * String(arg) * TOOL_CALL_CLOSE) || return false
+            end
+        end
+        return true
+    end
+
     function route_piece(piece)
         if use_shim
             return true   # accumulate; llama.cpp parses the full text at the end
@@ -996,8 +1019,8 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         token_sink === nothing || push!(token_sink, new_token_id)
 
         if use_shim
-            should_continue = push_token_bytes(token_to_piece_bytes(ctx.model, new_token_id; special = true))
-            should_continue || break
+            st = _shim_step(shim_h, Int(new_token_id); partial = true)
+            emit_shim(st) || break
         elseif new_token_id == tool_open_id
             in_tool = true
             tool_buf = IOBuffer()
@@ -1047,20 +1070,10 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
     end
 
     if use_shim
-        full = String(take!(output_text))
-        st = _shim_parse_all(shim_h, full)
-        isempty(st.reason) || emit_thinking(st.reason)
-        isempty(st.content) || emit_content(st.content)
-        for arg in split(st.tools, '\n')
-            isempty(arg) && continue
-            if on_tool_call !== nothing
-                on_tool_call(String(arg))
-            else
-                emit_content(TOOL_CALL_OPEN * String(arg) * TOOL_CALL_CLOSE)
-            end
-        end
+        st = _shim_step(shim_h, -1; partial = false)   # finish
+        emit_shim(st)
         _shim_close(shim_h)
-        return full
+        return String(take!(output_text))
     end
 
     if in_tool && position(tool_buf) > 0

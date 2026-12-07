@@ -6,6 +6,7 @@
 #include "llama.h"
 #include <string>
 #include <memory>
+#include <vector>
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
@@ -17,6 +18,9 @@ struct flooty_chat_ctx {
     common_chat_templates_ptr    tmpls;
     common_chat_templates_inputs inputs;
     const llama_vocab *          vocab = nullptr;
+    std::unique_ptr<common_chat_session> sess;
+    std::string prev_content, prev_reason;
+    size_t      prev_tools = 0;
 };
 
 static char * dup_cstr(const std::string & s) {
@@ -68,6 +72,61 @@ void * flooty_chat_open(const void * model, int reasoning_format, int use_jinja,
         return c;
     } catch (const std::exception & e) { std::fprintf(stderr, "[flooty_chat] open: %s\n", e.what()); return nullptr; }
     catch (...) { return nullptr; }
+}
+
+// Incremental parse of the REAL token stream (like llama-server): feed one
+// sampled token at a time as common_chat_input(piece, token_id). This is what
+// lets llama.cpp's parser strip control tokens (<|im_end|>, channel markers)
+// correctly — re-tokenizing concatenated text (parse_all) does not.
+//   token >= 0 : feed (partial).  token < 0 : finish.
+void flooty_chat_step(void * h, int token, int is_partial,
+                      const char ** out_reason, const char ** out_content,
+                      const char ** out_tools) {
+    *out_reason = *out_content = *out_tools = nullptr;
+    try {
+        auto * c = (flooty_chat_ctx *) h;
+        if (!c) return;
+        if (!c->sess) c->sess.reset(new common_chat_session(c->tmpls.get(), c->vocab, c->inputs));
+        common_chat_input in;
+        if (token >= 0) {
+            char buf[512];
+            int n = llama_token_to_piece(c->vocab, (llama_token) token, buf, (int) sizeof(buf), 0, true);
+            if (n < 0) {
+                std::vector<char> big((size_t)(-n) + 1);
+                n = llama_token_to_piece(c->vocab, (llama_token) token, big.data(), (int) big.size(), 0, true);
+                if (n > 0) in.append(std::string(big.data(), (size_t) n), (llama_token) token);
+            } else if (n > 0) {
+                in.append(std::string(buf, (size_t) n), (llama_token) token);
+            }
+        }
+        const common_chat_msg & m = is_partial ? c->sess->feed(in) : c->sess->finish(in);
+
+        std::string dc, dr;
+        if (m.content.size() >= c->prev_content.size() &&
+            m.content.compare(0, c->prev_content.size(), c->prev_content) == 0)
+            dc = m.content.substr(c->prev_content.size());
+        else if (m.content != c->prev_content) dc = m.content;
+        if (m.reasoning_content.size() >= c->prev_reason.size() &&
+            m.reasoning_content.compare(0, c->prev_reason.size(), c->prev_reason) == 0)
+            dr = m.reasoning_content.substr(c->prev_reason.size());
+        else if (m.reasoning_content != c->prev_reason) dr = m.reasoning_content;
+
+        std::string tools;
+        for (size_t i = c->prev_tools; i < m.tool_calls.size(); ++i) {
+            if (!tools.empty()) tools += "\n";
+            tools += m.tool_calls[i].arguments;
+        }
+        c->prev_content = m.content;
+        c->prev_reason  = m.reasoning_content;
+        c->prev_tools   = m.tool_calls.size();
+
+        *out_reason  = dr.empty() ? nullptr : dup_cstr(dr);
+        *out_content = dc.empty() ? nullptr : dup_cstr(dc);
+        *out_tools   = tools.empty() ? nullptr : dup_cstr(tools);
+    } catch (const std::exception & e) {
+        std::fprintf(stderr, "[flooty_chat] step: %s\n", e.what());
+        *out_reason = *out_content = *out_tools = nullptr;
+    } catch (...) { *out_reason = *out_content = *out_tools = nullptr; }
 }
 
 // Parse a COMPLETE reply: tokenize the text, finish() the session, emit
