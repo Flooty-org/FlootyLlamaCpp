@@ -7,6 +7,7 @@ using Pkg.Artifacts
 # Export high-level API
 export LLamaModel, LLamaContext, Sampler, ChatMessage, Batch
 export load_model, generate, tokenize, detokenize, apply_chat_template
+export REASONING_OPEN, REASONING_CLOSE, TOOL_CALL_OPEN, TOOL_CALL_CLOSE
 export sampler_greedy, sampler_dist, sampler_top_k, sampler_top_p
 export sampler_min_p, sampler_temperature, sampler_penalties, sampler_chain
 export init_backend, free_backend, system_info, supports_gpu_offload
@@ -28,6 +29,12 @@ export state_seq_size, save_seq_state, load_seq_state!
 # Export batch operations
 export batch_add!, batch_clear!, batch_get_one, decode, free_batch
 
+
+# Reasoning delimiters used by Qwen-style chat templates.
+const REASONING_OPEN = "<" * "think" * ">"
+const REASONING_CLOSE = "<" * "/" * "think" * ">"
+const TOOL_CALL_OPEN = "<" * "tool_call" * ">"
+const TOOL_CALL_CLOSE = "<" * "/" * "tool_call" * ">"
 
 function _has_cuda()
     Sys.islinux() || return false
@@ -194,19 +201,29 @@ export libllama
 
 High-level wrapper around a llama.cpp model.
 """
+function _model_meta_string(model_ptr::Ptr{LibLlama.llama_model}, key::AbstractString)
+    model_ptr == C_NULL && return ""
+    buf = Vector{Cchar}(undef, 256)
+    n = LibLlama.llama_model_meta_val_str(model_ptr, key, buf, length(buf))
+    n <= 0 && return ""
+    return String(buf[1:n])
+end
+
 mutable struct LLamaModel
     ptr::Ptr{LibLlama.llama_model}
     path::String
     n_ctx_train::Int32
     n_embd::Int32
     n_layer::Int32
+    architecture::String
 
     function LLamaModel(ptr::Ptr{LibLlama.llama_model}, path::String)
-        model = new(ptr, path, 0, 0, 0)
+        model = new(ptr, path, 0, 0, 0, "")
         if ptr != C_NULL
             model.n_ctx_train = LibLlama.llama_model_n_ctx_train(ptr)
             model.n_embd = LibLlama.llama_model_n_embd(ptr)
             model.n_layer = LibLlama.llama_model_n_layer(ptr)
+            model.architecture = _model_meta_string(ptr, "general.architecture")
         end
         finalizer(safe_free_model, model)
         return model
@@ -425,10 +442,54 @@ end
 # Model Loading
 # =============================================================================
 
+function _cstring_ptr(s::AbstractString)
+    return Ptr{Cchar}(Base.unsafe_convert(Cstring, String(s)))
+end
+
+function _extra_shard_paths(shards, ple)
+    paths = String[]
+    shards === nothing || append!(paths, String.(shards))
+    if ple isa AbstractString
+        append!(paths, String.(split(String(ple), ','; keepempty = false)))
+    elseif ple !== nothing
+        append!(paths, String.(ple))
+    end
+    return paths
+end
+
+function _tensor_override_array(overrides)
+    isempty(overrides) && return nothing
+    # llama.cpp walks this array until it finds a NULL pattern, so it must be
+    # NULL-terminated (see llama-model-loader.cpp: create_tensor).
+    result = Vector{LibLlama.llama_model_tensor_buft_override}(undef, length(overrides) + 1)
+    result[end] = LibLlama.llama_model_tensor_buft_override(C_NULL, C_NULL)
+    keepalive = String[]
+    for (i, entry) in enumerate(overrides)
+        pattern, device = String(entry[1]), String(entry[2])
+        push!(keepalive, pattern, device)
+        dev = LibLlama.ggml_backend_dev_by_name(_cstring_ptr(device))
+        dev == C_NULL && error("Unknown GGML backend device '$device' for tensor pattern '$pattern'")
+        result[i] = LibLlama.llama_model_tensor_buft_override(
+            _cstring_ptr(pattern), LibLlama.ggml_backend_dev_buffer_type(dev))
+    end
+    return result, keepalive
+end
+
+function _load_model_paths(paths::Vector{String}, params)
+    cpaths = [_cstring_ptr(p) for p in paths]
+    GC.@preserve paths cpaths begin
+        if length(paths) == 1
+            return LibLlama.llama_model_load_from_file(paths[1], params)
+        end
+        return LibLlama.llama_model_load_from_splits(cpaths, length(cpaths), params)
+    end
+end
+
 """
     load_model(path::String; n_gpu_layers::Int=recommended_gpu_layers(),
                use_mmap::Bool=true, use_mlock::Bool=false,
-               vocab_only::Bool=false)
+               vocab_only::Bool=false, shards=String[], ple=nothing,
+               tensor_overrides=Pair{String,String}[])
 
 Load a GGUF model from file using the artifact-provided llama library.
 
@@ -439,11 +500,26 @@ Load a GGUF model from file using the artifact-provided llama library.
 - `use_mmap`: Use memory mapping
 - `use_mlock`: Force system to keep model in RAM
 - `vocab_only`: Only load the vocabulary, not weights
+- `shards` / `ple`: extra GGUF shards to load with the main file. This is the
+  in-process equivalent of llama-server's `--shard` / `--ple` flag and uses
+  `llama_model_load_from_splits` (paths must be in the correct order).
+- `tensor_overrides`: vector of `pattern => device` pairs, equivalent to
+  llama-server's `-ot`/`--tensor-buft-override` (e.g. `"per_layer_token_embd" => "CPU"`)
+- `lazy_mode`: `"on"`, `"off"` or `"auto"`, equivalent to llama-server's
+  `-lzm`/`--lazy-mode` (on-demand reading of per-layer embeddings from disk)
 """
 function load_model(path::String; n_gpu_layers::Int=recommended_gpu_layers(),
                     use_mmap::Bool=true, use_mlock::Bool=false,
-                    vocab_only::Bool=false)
-    isfile(path) || error("Model file not found: $path")
+                    vocab_only::Bool=false,
+                    shards=nothing, ple=nothing,
+                    tensor_overrides=Pair{String,String}[],
+                    lazy_mode=nothing)
+    paths = String[abspath(String(path))]
+    append!(paths, [abspath(String(p)) for p in _extra_shard_paths(shards, ple)])
+    unique!(paths)
+    for p in paths
+        isfile(p) || error("Model file not found: $p")
+    end
 
     params = LibLlama.llama_model_default_params()
     params.n_gpu_layers = Int32(n_gpu_layers)
@@ -458,30 +534,69 @@ function load_model(path::String; n_gpu_layers::Int=recommended_gpu_layers(),
         LibLlama.LLAMA_LOAD_MODE_NONE
     end
 
-    ptr = LibLlama.llama_model_load_from_file(path, params)
-
-    if ptr == C_NULL
-        error("Failed to load model from $path")
+    if lazy_mode !== nothing
+        mode = lowercase(String(lazy_mode))
+        params.lazy_mode = if mode in ("on", "true", "1", "yes")
+            LibLlama.LLAMA_LAZY_MODE_ON
+        elseif mode in ("off", "false", "0", "no")
+            LibLlama.LLAMA_LAZY_MODE_OFF
+        else
+            LibLlama.LLAMA_LAZY_MODE_AUTO
+        end
     end
 
-    return LLamaModel(ptr, path)
+    overrides = _tensor_override_array(tensor_overrides)
+    ptr = if overrides === nothing
+        _load_model_paths(paths, params)
+    else
+        override_array, keepalive = overrides
+        GC.@preserve override_array keepalive begin
+            params.tensor_buft_overrides = pointer(override_array)
+            _load_model_paths(paths, params)
+        end
+    end
+
+    if ptr == C_NULL
+        error("Failed to load model from $(join(paths, ", "))")
+    end
+
+    return LLamaModel(ptr, paths[1])
 end
 
 """
     create_context(model::LLamaModel; n_ctx::Int=0, n_batch::Int=512,
-                   n_threads::Int=Sys.CPU_THREADS)
+                   n_ubatch::Int=0, n_threads::Int=Sys.CPU_THREADS,
+                   n_parallel::Int=1, type_k=nothing, type_v=nothing,
+                   flash_attn=nothing)
 
-Create a context from a loaded model.
+Create a context from a loaded model. `type_k`/`type_v` accept `ggml_type`
+values (e.g. `LibLlama.GGML_TYPE_Q8_0`) and `flash_attn` a Bool, matching the
+llama-server `-ctk`/`-ctv`/`-fa` flags. `n_ubatch` matches `-ub` and is left at
+llama.cpp's default when 0.
 """
 function create_context(model::LLamaModel; n_ctx::Int=0, n_batch::Int=512,
-                        n_threads::Int=Sys.CPU_THREADS)
+                        n_ubatch::Int=0, n_threads::Int=Sys.CPU_THREADS,
+                        n_parallel::Int=1, type_k=nothing, type_v=nothing,
+                        flash_attn=nothing)
     model.ptr != C_NULL || error("Model has been freed")
 
     params = LibLlama.llama_context_default_params()
     n_ctx > 0 && (params.n_ctx = Cuint(n_ctx))
     n_batch > 0 && (params.n_batch = Cuint(n_batch))
+    n_ubatch > 0 && (params.n_ubatch = Cuint(n_ubatch))
+    n_parallel > 0 && (params.n_seq_max = Cuint(n_parallel))
     params.n_threads = Cint(n_threads)
     params.n_threads_batch = Cint(n_threads)
+    type_k === nothing || (params.type_k = LibLlama.ggml_type(Int(type_k)))
+    type_v === nothing || (params.type_v = LibLlama.ggml_type(Int(type_v)))
+    if flash_attn !== nothing
+        params.flash_attn_type = flash_attn ?
+            LibLlama.LLAMA_FLASH_ATTN_TYPE_ENABLED : LibLlama.LLAMA_FLASH_ATTN_TYPE_DISABLED
+    end
+
+    if model.architecture == "dflash"
+        error("model '$(basename(model.path))' uses dflash; llama.cpp requires ctx_other and cannot create a standalone context")
+    end
 
     ptr = LibLlama.llama_init_from_model(model.ptr, params)
 
@@ -555,20 +670,48 @@ end
 
 Convert a single token to its string representation.
 """
-function token_to_piece(model::LLamaModel, token::Int32; special::Bool=false)
+function token_to_piece_bytes(model::LLamaModel, token::Int32; special::Bool=false)
     model.ptr != C_NULL || error("Model has been freed")
 
     vocab = LibLlama.llama_model_get_vocab(model.ptr)
     vocab == C_NULL && error("Failed to get vocabulary")
 
-    buf = Vector{UInt8}(undef, 128)
+    buf = Vector{UInt8}(undef, 512)
     result = LibLlama.llama_token_to_piece(vocab, token, buf, Int32(length(buf)), Int32(0), special)
+    result < 0 && return UInt8[]
+    return buf[1:result]
+end
 
-    if result < 0
-        return ""
+function token_to_piece(model::LLamaModel, token::Int32; special::Bool=false)
+    return String(token_to_piece_bytes(model, token; special = special))
+end
+
+"""
+Return the byte index of the last complete UTF-8 sequence in `buf`. A token may
+end in the middle of a multi-byte character; callers hold the trailing bytes
+until the next token completes them instead of decoding each token separately
+(which would produce U+FFFD replacement characters).
+"""
+function _utf8_complete_prefix(buf::Vector{UInt8})
+    n = length(buf)
+    n == 0 && return 0
+    start = n
+    while start > 1 && start > n - 3 && (buf[start] & 0xC0) == 0x80
+        start -= 1
     end
-
-    return String(buf[1:result])
+    lead = buf[start]
+    need = if lead < 0x80
+        1
+    elseif (lead & 0xE0) == 0xC0
+        2
+    elseif (lead & 0xF0) == 0xE0
+        3
+    elseif (lead & 0xF8) == 0xF0
+        4
+    else
+        1
+    end
+    return (n - start + 1) >= need ? n : start - 1
 end
 
 # =============================================================================
@@ -578,13 +721,20 @@ end
 """
     generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
              sampler::Union{Sampler,Nothing}=nothing, callback::Union{Function,Nothing}=nothing,
+             on_thinking::Union{Function,Nothing}=nothing, thinking_prefill::Bool=false,
              stop_tokens::Vector{Int32}=Int32[]) -> String
 
-Generate text from a prompt.
+Generate text from a prompt. Model reasoning inside ` thinking...</think>` is
+routed to `on_thinking` when provided; `callback` then receives only the
+answer. `thinking_prefill` should be true when the rendered prompt ends with
+an opening ` thinking` (as Qwen templates do for the assistant turn).
 """
 function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                   sampler::Union{Sampler,Nothing}=nothing,
                   callback::Union{Function,Nothing}=nothing,
+                  on_thinking::Union{Function,Nothing}=nothing,
+                  on_tool_call::Union{Function,Nothing}=nothing,
+                  thinking_prefill::Bool=false,
                   stop_tokens::Vector{Int32}=Int32[],
                   add_special::Bool=true,
                   parse_special::Bool=false)
@@ -614,6 +764,111 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
 
     output_text = IOBuffer()
 
+    # Qwen-style templates put chain-of-thought inside  thinking...</think>.
+    # Split it from the answer so the HTTP layer can expose it as
+    # `reasoning_content` / `thinking` rather than ordinary content.
+    think_open = REASONING_OPEN
+    think_close = REASONING_CLOSE
+    think_state = thinking_prefill ? :thinking : :undecided
+    think_buf = ""
+
+    # Qwen4 can also mark channel transitions with dedicated control tokens,
+    # which decode to an empty piece. Map them to splitter states by token id.
+    channel_ids = Dict{Int32,Symbol}()
+    for (text, sym) in ((REASONING_OPEN, :thinking),
+                        (REASONING_CLOSE, :content))
+        ids = try
+            tokenize(ctx.model, text; add_special=false, parse_special=true)
+        catch
+            Int32[]
+        end
+        length(ids) == 1 && (channel_ids[ids[1]] = sym)
+    end
+
+    function token_id(text)
+        ids = try
+            tokenize(ctx.model, text; add_special=false, parse_special=true)
+        catch
+            Int32[]
+        end
+        return length(ids) == 1 ? ids[1] : Int32(-1)
+    end
+    tool_open_id = token_id(TOOL_CALL_OPEN)
+    tool_close_id = token_id(TOOL_CALL_CLOSE)
+
+    in_tool = false
+    tool_buf = IOBuffer()
+
+    function emit_thinking(text)
+        isempty(text) && return true
+        if on_thinking !== nothing
+            cont = on_thinking(text)
+            return cont === false ? false : true
+        end
+        callback === nothing && return true
+        return callback(text)
+    end
+
+    function emit_content(text)
+        isempty(text) && return true
+        callback === nothing && return true
+        return callback(text)
+    end
+
+    function route_piece(piece)
+        if in_tool
+            print(tool_buf, piece)
+            return true
+        end
+        think_buf *= piece
+        while !isempty(think_buf)
+            if think_state === :undecided
+                if startswith(think_buf, think_open)
+                    think_state = :thinking
+                    think_buf = think_buf[length(think_open) + 1:end]
+                elseif startswith(think_open, think_buf)
+                    return true
+                else
+                    think_state = :content
+                end
+            elseif think_state === :thinking
+                idx = findfirst(think_close, think_buf)
+                if idx === nothing
+                    keep = length(think_close) - 1
+                    n = length(think_buf)
+                    if n > keep
+                        cut = prevind(think_buf, n - keep + 1)
+                        emit_thinking(think_buf[1:prevind(think_buf, cut)]) || return false
+                        think_buf = think_buf[cut:end]
+                    end
+                    return true
+                else
+                    before = think_buf[1:prevind(think_buf, first(idx))]
+                    emit_thinking(before) || return false
+                    think_buf = think_buf[nextind(think_buf, last(idx)):end]
+                    think_state = :content
+                end
+            else
+                text = think_buf
+                think_buf = ""
+                return emit_content(text)
+            end
+        end
+        return true
+    end
+
+    utf8_pending = UInt8[]
+    function push_token_bytes(bytes)
+        isempty(bytes) && return true
+        append!(utf8_pending, bytes)
+        cut = _utf8_complete_prefix(utf8_pending)
+        cut == 0 && return true
+        text = String(utf8_pending[1:cut])
+        utf8_pending = utf8_pending[cut + 1:end]
+        write(output_text, text)
+        return route_piece(text)
+    end
+
     for i in 1:n_predict
         new_token_id = LibLlama.llama_sampler_sample(sampler.ptr, ctx.ptr, Int32(-1))
 
@@ -623,12 +878,29 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
             break
         end
 
-        piece = token_to_piece(ctx.model, new_token_id)
-        write(output_text, piece)
-
-        if callback !== nothing
-            should_continue = callback(piece)
-            should_continue || break
+        if new_token_id == tool_open_id
+            in_tool = true
+            tool_buf = IOBuffer()
+        elseif new_token_id == tool_close_id
+            in_tool = false
+            block = String(take!(tool_buf))
+            if on_tool_call !== nothing
+                on_tool_call(block)
+            else
+                emit_content(TOOL_CALL_OPEN * block * TOOL_CALL_CLOSE)
+            end
+        else
+            transition = get(channel_ids, new_token_id, nothing)
+            if transition !== nothing
+                if !isempty(think_buf)
+                    think_state === :thinking ? emit_thinking(think_buf) : emit_content(think_buf)
+                    think_buf = ""
+                end
+                think_state = transition
+            else
+                should_continue = push_token_bytes(token_to_piece_bytes(ctx.model, new_token_id))
+                should_continue || break
+            end
         end
 
         batch = LibLlama.llama_batch_get_one([new_token_id], Int32(1))
@@ -636,6 +908,27 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         if result != 0
             break
         end
+    end
+
+    if !isempty(utf8_pending)
+        text = String(copy(utf8_pending))
+        write(output_text, text)
+        route_piece(text)
+        utf8_pending = UInt8[]
+    end
+
+    if in_tool && position(tool_buf) > 0
+        block = String(take!(tool_buf))
+        if on_tool_call !== nothing
+            on_tool_call(block)
+        else
+            emit_content(TOOL_CALL_OPEN * block * TOOL_CALL_CLOSE)
+        end
+    end
+
+    if !isempty(think_buf)
+        think_state === :thinking ? emit_thinking(think_buf) : emit_content(think_buf)
+        think_buf = ""
     end
 
     return String(take!(output_text))
