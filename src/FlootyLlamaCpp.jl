@@ -36,6 +36,83 @@ const REASONING_CLOSE = "<" * "/" * "think" * ">"
 const TOOL_CALL_OPEN = "<" * "tool_call" * ">"
 const TOOL_CALL_CLOSE = "<" * "/" * "tool_call" * ">"
 
+# ── llama.cpp output-parser shim ──────────────────────────────────────────────
+# When `libflootychat.so` is present and FLOOTYLLAMACPP_SHIM=1, generation routes
+# the decoded text through llama.cpp's own `common_chat_session` parser (the same
+# one llama-server uses) instead of the hand-rolled  thinking/<tool_call> splitter.
+# That delegates reasoning/content/tool-call parsing to llama.cpp and stops
+# control tokens (e.g. <|im_end|>) leaking into the display.
+const SHIM_STATE = Ref{Union{Nothing,Bool}}(nothing)
+const SHIM_LIB   = Ref{Union{Nothing,Ptr{Cvoid}}}(nothing)
+
+function _shim_lib()
+    SHIM_STATE[] === false && return nothing
+    SHIM_LIB[] !== nothing && return SHIM_LIB[]
+    if SHIM_STATE[] === nothing
+        # DEFAULT ON when libflootychat.so is present; set FLOOTYLLAMACPP_SHIM=0 to disable.
+        if !(get(ENV, "FLOOTYLLAMACPP_SHIM", "1") in ("0", "false", "no"))
+            path = get(ENV, "FLOOTY_CHAT_SHIM", "")
+            if isempty(path)
+                osname = Sys.iswindows() ? "windows" : (Sys.isapple() ? "macos" : "linux")
+                path = normpath(joinpath(@__DIR__, "..", "gen", "extracted",
+                                         "$(Sys.ARCH)/$(osname)/lib",
+                                         Sys.iswindows() ? "flootychat.dll" : "libflootychat.so"))
+            end
+            if isfile(path)
+                try
+                    SHIM_LIB[] = Libdl.dlopen(path)
+                    SHIM_STATE[] = true
+                    return SHIM_LIB[]
+                catch e
+                    @warn "FlootyLlamaCpp: chat shim load failed" path exception = e
+                end
+            end
+        end
+        SHIM_STATE[] = false
+        return nothing
+    end
+    return SHIM_LIB[]
+end
+
+_shim_available() = _shim_lib() !== nothing
+
+function _shim_open(model_ptr::Ptr{Cvoid}, msgs::AbstractString = "")::Ptr{Cvoid}
+    lib = _shim_lib()
+    lib === nothing && return Ptr{Cvoid}(0)
+    return ccall(Libdl.dlsym(lib, :flooty_chat_open), Ptr{Cvoid},
+                 (Ptr{Cvoid}, Cint, Cint, Cstring), model_ptr, Cint(1), Cint(1), msgs)
+end
+
+function _shim_take(p::Ptr{UInt8})
+    p == C_NULL && return ""
+    s = unsafe_string(p)
+    ccall(Libdl.dlsym(SHIM_LIB[]::Ptr{Cvoid}, :flooty_chat_free), Cvoid, (Ptr{UInt8},), p)
+    return s
+end
+
+function _shim_step(h::Ptr{Cvoid}, text::AbstractString; partial::Bool)
+    h == C_NULL && return (reason = "", content = "", tools = "")
+    lib = SHIM_LIB[]::Ptr{Cvoid}
+    r = Ref{Ptr{UInt8}}(C_NULL); c = Ref{Ptr{UInt8}}(C_NULL); t = Ref{Ptr{UInt8}}(C_NULL)
+    ccall(Libdl.dlsym(lib, :flooty_chat_step), Cvoid,
+          (Ptr{Cvoid}, Cstring, Cint, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}),
+          h, text, Cint(partial ? 1 : 0), r, c, t)
+    return (reason = _shim_take(r[]), content = _shim_take(c[]), tools = _shim_take(t[]))
+end
+
+function _shim_parse_all(h::Ptr{Cvoid}, text::AbstractString)
+    h == C_NULL && return (reason = "", content = "", tools = "")
+    lib = SHIM_LIB[]::Ptr{Cvoid}
+    r = Ref{Ptr{UInt8}}(C_NULL); c = Ref{Ptr{UInt8}}(C_NULL); t = Ref{Ptr{UInt8}}(C_NULL)
+    ccall(Libdl.dlsym(lib, :flooty_chat_parse_all), Cvoid,
+          (Ptr{Cvoid}, Cstring, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}, Ptr{Ptr{UInt8}}),
+          h, text, r, c, t)
+    return (reason = _shim_take(r[]), content = _shim_take(c[]), tools = _shim_take(t[]))
+end
+
+_shim_close(h::Ptr{Cvoid}) = (h == C_NULL || SHIM_LIB[] === nothing) ? nothing :
+    (ccall(Libdl.dlsym(SHIM_LIB[]::Ptr{Cvoid}, :flooty_chat_close), Cvoid, (Ptr{Cvoid},), h); nothing)
+
 function _has_cuda()
     Sys.islinux() || return false
     (isfile("/etc/nv_tegra_release") || isfile("/proc/driver/nvidia/version")) && return true
@@ -735,10 +812,20 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                   on_thinking::Union{Function,Nothing}=nothing,
                   on_tool_call::Union{Function,Nothing}=nothing,
                   thinking_prefill::Bool=false,
+                  chat_records::AbstractString="",
+                  seq_id::Int=0, n_past::Int=0,
+                  restore_state::Union{Nothing,Vector{UInt8}}=nothing,
+                  on_prefilled::Union{Nothing,Function}=nothing,
+                  token_sink::Union{Nothing,Vector{Int32}}=nothing,
                   stop_tokens::Vector{Int32}=Int32[],
                   add_special::Bool=true,
                   parse_special::Bool=false)
     ctx.ptr != C_NULL || error("Context has been freed")
+
+    # Delegate output parsing to llama.cpp when the shim is available.
+    use_shim = _shim_available()
+    shim_h = use_shim ? _shim_open(Ptr{Cvoid}(ctx.model.ptr), chat_records) : Ptr{Cvoid}(0)
+    use_shim = use_shim && shim_h != C_NULL
 
     vocab = LibLlama.llama_model_get_vocab(ctx.model.ptr)
 
@@ -749,18 +836,44 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
     prompt_tokens = tokenize(ctx.model, prompt;
                              add_special = add_special,
                              parse_special = parse_special)
-    n_batch = Int32(min(length(prompt_tokens), ctx.n_batch))
-
-    for i in 1:n_batch:length(prompt_tokens)
-        n_tokens = Int32(min(n_batch, length(prompt_tokens) - i + 1))
-        batch_tokens = prompt_tokens[i:(i + n_tokens - 1)]
-        batch = LibLlama.llama_batch_get_one(batch_tokens, n_tokens)
-
-        result = LibLlama.llama_decode(ctx.ptr, batch)
-        if result != 0
-            error("llama_decode failed with code $result")
+    # Position/sequence-aware prefill via llama.cpp's safe extended batch API.
+    # `n_past` tokens (prefix) are assumed already in `seq_id`'s KV.
+    n_past = clamp(Int(n_past), 0, length(prompt_tokens))
+    if restore_state !== nothing
+        try
+            memory_seq_remove!(get_memory(ctx), seq_id, 0, -1)
+            load_seq_state!(ctx, restore_state, seq_id)
+        catch e
+            @debug "restore_state failed" exception = e
         end
     end
+    n_batch = max(1, Int(ctx.n_batch))
+    let bext = LibLlama.llama_batch_ext_init(ctx.ptr)
+        try
+            pos = n_past
+            start_idx = n_past + 1
+            while start_idx <= length(prompt_tokens)
+                stop = min(length(prompt_tokens), start_idx + n_batch - 1)
+                LibLlama.llama_batch_ext_clear(bext)
+                for i in start_idx:stop
+                    idx = LibLlama.llama_batch_ext_add_token(bext, Int32(seq_id), prompt_tokens[i])
+                    idx < 0 && error("llama_batch_ext_add_token failed: $idx")
+                    pv = Int32(pos)
+                    LibLlama.llama_batch_ext_set_pos(bext, idx, Ref(pv))
+                    LibLlama.llama_batch_ext_set_output_logits(bext, idx, i == length(prompt_tokens))
+                    pos += 1
+                end
+                r = LibLlama.llama_process(ctx.ptr, LibLlama.LLAMA_PROCESS_TYPE_DECODE, bext)
+                r != 0 && error("llama_process (prefill) failed: $r")
+                start_idx = stop + 1
+            end
+        finally
+            LibLlama.llama_batch_ext_free(bext)
+        end
+    end
+    on_prefilled === nothing || on_prefilled(seq_id)
+    gen_pos = length(prompt_tokens)
+    gbext = LibLlama.llama_batch_ext_init(ctx.ptr)
 
     output_text = IOBuffer()
 
@@ -816,6 +929,9 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
     end
 
     function route_piece(piece)
+        if use_shim
+            return true   # accumulate; llama.cpp parses the full text at the end
+        end
         if in_tool
             print(tool_buf, piece)
             return true
@@ -877,8 +993,12 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
            new_token_id in stop_tokens
             break
         end
+        token_sink === nothing || push!(token_sink, new_token_id)
 
-        if new_token_id == tool_open_id
+        if use_shim
+            should_continue = push_token_bytes(token_to_piece_bytes(ctx.model, new_token_id; special = true))
+            should_continue || break
+        elseif new_token_id == tool_open_id
             in_tool = true
             tool_buf = IOBuffer()
         elseif new_token_id == tool_close_id
@@ -903,18 +1023,44 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
             end
         end
 
-        batch = LibLlama.llama_batch_get_one([new_token_id], Int32(1))
-        result = LibLlama.llama_decode(ctx.ptr, batch)
-        if result != 0
+        LibLlama.llama_batch_ext_clear(gbext)
+        gidx = LibLlama.llama_batch_ext_add_token(gbext, Int32(seq_id), new_token_id)
+        gpv = Int32(gen_pos)
+        gen_pos += 1
+        if gidx < 0
+            break
+        end
+        LibLlama.llama_batch_ext_set_pos(gbext, gidx, Ref(gpv))
+        LibLlama.llama_batch_ext_set_output_logits(gbext, gidx, true)
+        if LibLlama.llama_process(ctx.ptr, LibLlama.LLAMA_PROCESS_TYPE_DECODE, gbext) != 0
             break
         end
     end
+
+    LibLlama.llama_batch_ext_free(gbext)
 
     if !isempty(utf8_pending)
         text = String(copy(utf8_pending))
         write(output_text, text)
         route_piece(text)
         utf8_pending = UInt8[]
+    end
+
+    if use_shim
+        full = String(take!(output_text))
+        st = _shim_parse_all(shim_h, full)
+        isempty(st.reason) || emit_thinking(st.reason)
+        isempty(st.content) || emit_content(st.content)
+        for arg in split(st.tools, '\n')
+            isempty(arg) && continue
+            if on_tool_call !== nothing
+                on_tool_call(String(arg))
+            else
+                emit_content(TOOL_CALL_OPEN * String(arg) * TOOL_CALL_CLOSE)
+            end
+        end
+        _shim_close(shim_h)
+        return full
     end
 
     if in_tool && position(tool_buf) > 0
@@ -1059,9 +1205,29 @@ end
 
 Apply the model's chat template to a conversation.
 """
+function _shim_render(model_ptr::Ptr{Cvoid}, messages; add_generation_prompt::Bool = true)
+    lib = _shim_lib()
+    lib === nothing && return nothing
+    buf = IOBuffer()
+    for m in messages
+        print(buf, m.role, '\x1f', m.content, '\x1e')
+    end
+    ptr = ccall(Libdl.dlsym(lib, :flooty_chat_render), Ptr{UInt8},
+                (Ptr{Cvoid}, Cstring, Cint), model_ptr, String(take!(buf)),
+                Cint(add_generation_prompt ? 1 : 0))
+    ptr == C_NULL && return nothing
+    return _shim_take(ptr)
+end
+
 function apply_chat_template(model::LLamaModel, messages::Vector{ChatMessage};
                              add_generation_prompt::Bool=true)
     model.ptr != C_NULL || error("Model has been freed")
+
+    # Prefer llama.cpp's real template engine (jinja + autoparser) via the shim;
+    # fall back to the built-in template list when the shim is unavailable.
+    rendered = _shim_render(Ptr{Cvoid}(model.ptr), messages;
+                            add_generation_prompt = add_generation_prompt)
+    rendered === nothing || return rendered
 
     chat_ptrs = LibLlama.llama_chat_message[]
     for msg in messages
@@ -1252,6 +1418,105 @@ Get the maximum number of parallel sequences supported.
 """
 function max_parallel_sequences()
     return Int(LibLlama.llama_max_parallel_sequences())
+end
+
+# ── KV slot manager (foundation for flexible slots + cache) ──────────────────
+export SlotManager, prefix_kv_key, slot_acquire!, slot_stash!, slot_restore!, slot_release!
+
+"""
+    SlotManager(ctx; n_slots)
+
+Bookkeeping for llama.cpp KV-cache slots (one per sequence id). Lets Flooty reuse
+a prompt prefix's KV, stash/restore a slot's state, and evict LRU — the flexible
+slots+KV layer on top of llama.cpp (Ollama-like, but ours). `slot_acquire!`
+returns the sequence id a request should decode on; `slot_stash!`/`slot_restore!`
+move KV state in/out; `slot_release!` frees or caches it.
+"""
+mutable struct SlotManager
+    ctx::LLamaContext
+    lock::ReentrantLock
+    free::Vector{Int}
+    state::Dict{Int,Vector{UInt8}}
+    key_of::Dict{Int,UInt64}
+    by_key::Dict{UInt64,Int}
+    lru::Vector{Int}
+    capacity::Int
+end
+
+function SlotManager(ctx::LLamaContext; n_slots::Integer = 1)
+    n = max(1, Int(n_slots))
+    SlotManager(ctx, ReentrantLock(), collect(1:n), Dict{Int,Vector{UInt8}}(),
+                Dict{Int,UInt64}(), Dict{UInt64,Int}(), Int[], n)
+end
+
+"Stable hash of a prompt prefix, used as the KV reuse key."
+prefix_kv_key(s::AbstractString)::UInt64 = hash(String(s), UInt64(0xcbf29ce484222325))
+
+function _slot_touch!(mgr::SlotManager, seq::Integer)
+    idx = findfirst(==(Int(seq)), mgr.lru)
+    idx === nothing || deleteat!(mgr.lru, idx)
+    push!(mgr.lru, Int(seq))
+    return nothing
+end
+
+"Acquire a sequence id for a request whose prompt prefix hashes to `key`."
+function slot_acquire!(mgr::SlotManager, key::UInt64)::Int
+    return lock(mgr.lock) do
+        if haskey(mgr.by_key, key)
+            seq = mgr.by_key[key]
+            haskey(mgr.state, seq) && slot_restore!(mgr, seq)
+            _slot_touch!(mgr, seq)
+            return seq
+        end
+        if !isempty(mgr.free)
+            seq = pop!(mgr.free)
+            mgr.key_of[seq] = key; mgr.by_key[key] = seq
+            _slot_touch!(mgr, seq)
+            return seq
+        end
+        seq = popfirst!(mgr.lru)                      # evict least-recently-used
+        try; memory_seq_remove!(get_memory(mgr.ctx), seq); catch; end
+        haskey(mgr.key_of, seq) && delete!(mgr.by_key, mgr.key_of[seq])
+        delete!(mgr.state, seq)
+        mgr.key_of[seq] = key; mgr.by_key[key] = seq
+        _slot_touch!(mgr, seq)
+        return seq
+    end
+end
+
+"Capture a slot's KV state in memory for later reuse."
+function slot_stash!(mgr::SlotManager, seq::Integer)
+    return lock(mgr.lock) do
+        try
+            mgr.state[Int(seq)] = save_seq_state(mgr.ctx, Int(seq))
+            return true
+        catch
+            return false
+        end
+    end
+end
+
+"Restore a slot's stashed KV state into its sequence."
+function slot_restore!(mgr::SlotManager, seq::Integer)
+    return lock(mgr.lock) do
+        haskey(mgr.state, Int(seq)) || return false
+        try
+            load_seq_state!(mgr.ctx, mgr.state[Int(seq)], Int(seq))
+            return true
+        catch
+            return false
+        end
+    end
+end
+
+"Release a slot, optionally caching its KV state by its key."
+function slot_release!(mgr::SlotManager, seq::Integer; cache::Bool = true)
+    lock(mgr.lock) do
+        cache && slot_stash!(mgr, seq)
+        Int(seq) in mgr.free || push!(mgr.free, Int(seq))
+        idx = findfirst(==(Int(seq)), mgr.lru); idx === nothing || deleteat!(mgr.lru, idx)
+        return nothing
+    end
 end
 
 """

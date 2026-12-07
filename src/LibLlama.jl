@@ -33,7 +33,7 @@ else
 end
 
 const _os_name = Sys.islinux() ? "linux" : (Sys.isapple() ? "macos" : (Sys.iswindows() ? "windows" : "unknown"))
-const _gen_tarball = normpath(joinpath(@__DIR__, "..", "gen", "llama_cpp.b12015.$(string(Sys.ARCH))-$_os_name.tar.gz"))
+const _gen_tarball = normpath(joinpath(@__DIR__, "..", "gen", "llama_cpp.b12970.$(string(Sys.ARCH))-$_os_name.tar.gz"))
 
 function _extract_gen_lib()
     isfile(_gen_tarball) || return ""
@@ -133,9 +133,9 @@ export llama_model, llama_context, llama_vocab, llama_sampler, llama_kv_cache, F
 # Clang.jl will append generated bindings below this point
 
 
-const int64_t = Clonglong
+const int64_t = Clong
 
-const uint64_t = Culonglong
+const uint64_t = Culong
 
 const int32_t = Cint
 
@@ -153,9 +153,36 @@ const ptrdiff_t = Clong
 
 const size_t = Culong
 
-const wchar_t = Cint
+const wchar_t = Cuint
 
-const max_align_t = Float64
+struct max_align_t
+    data::NTuple{32, UInt8}
+end
+
+function Base.getproperty(x::Ptr{max_align_t}, f::Symbol)
+    f === :__clang_max_align_nonce1 && return Ptr{Clonglong}(x + 0)
+    f === :__clang_max_align_nonce2 && return Ptr{Float64}(x + 16)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::max_align_t, f::Symbol)
+    r = Ref{max_align_t}(x)
+    ptr = Base.unsafe_convert(Ptr{max_align_t}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{max_align_t}, f::Symbol, v)
+    unsafe_store!(getproperty(x, f), v)
+end
+
+function Base.propertynames(x::max_align_t, private::Bool = false)
+    (:__clang_max_align_nonce1, :__clang_max_align_nonce2, if private
+            fieldnames(typeof(x))
+        else
+            ()
+        end...)
+end
 
 const int_least64_t = int64_t
 
@@ -257,7 +284,8 @@ end
     GGML_TYPE_NVFP4 = 40
     GGML_TYPE_Q1_0 = 41
     GGML_TYPE_Q2_0 = 42
-    GGML_TYPE_COUNT = 43
+    GGML_TYPE_F8_E4M3 = 43
+    GGML_TYPE_COUNT = 44
 end
 
 @cenum ggml_op::UInt32 begin
@@ -265,105 +293,104 @@ end
     GGML_OP_DUP = 1
     GGML_OP_ADD = 2
     GGML_OP_ADD_ID = 3
-    GGML_OP_ADD1 = 4
-    GGML_OP_ACC = 5
-    GGML_OP_SUB = 6
-    GGML_OP_MUL = 7
-    GGML_OP_DIV = 8
-    GGML_OP_SQR = 9
-    GGML_OP_SQRT = 10
-    GGML_OP_LOG = 11
-    GGML_OP_SIN = 12
-    GGML_OP_COS = 13
-    GGML_OP_SUM = 14
-    GGML_OP_SUM_ROWS = 15
-    GGML_OP_CUMSUM = 16
-    GGML_OP_MEAN = 17
-    GGML_OP_ARGMAX = 18
-    GGML_OP_COUNT_EQUAL = 19
-    GGML_OP_REPEAT = 20
-    GGML_OP_REPEAT_BACK = 21
-    GGML_OP_CONCAT = 22
-    GGML_OP_SILU_BACK = 23
-    GGML_OP_NORM = 24
-    GGML_OP_RMS_NORM = 25
-    GGML_OP_RMS_NORM_BACK = 26
-    GGML_OP_GROUP_NORM = 27
-    GGML_OP_L2_NORM = 28
-    GGML_OP_MUL_MAT = 29
-    GGML_OP_MUL_MAT_ID = 30
-    GGML_OP_OUT_PROD = 31
-    GGML_OP_SCALE = 32
-    GGML_OP_SET = 33
-    GGML_OP_CPY = 34
-    GGML_OP_CONT = 35
-    GGML_OP_RESHAPE = 36
-    GGML_OP_VIEW = 37
-    GGML_OP_PERMUTE = 38
-    GGML_OP_TRANSPOSE = 39
-    GGML_OP_GET_ROWS = 40
-    GGML_OP_GET_ROWS_BACK = 41
-    GGML_OP_SET_ROWS = 42
-    GGML_OP_DIAG = 43
-    GGML_OP_DIAG_MASK_INF = 44
-    GGML_OP_DIAG_MASK_ZERO = 45
-    GGML_OP_SOFT_MAX = 46
-    GGML_OP_SOFT_MAX_BACK = 47
-    GGML_OP_ROPE = 48
-    GGML_OP_ROPE_BACK = 49
-    GGML_OP_CLAMP = 50
-    GGML_OP_CONV_TRANSPOSE_1D = 51
-    GGML_OP_IM2COL = 52
-    GGML_OP_IM2COL_BACK = 53
-    GGML_OP_IM2COL_3D = 54
-    GGML_OP_COL2IM_1D = 55
-    GGML_OP_CONV_2D = 56
-    GGML_OP_CONV_3D = 57
-    GGML_OP_CONV_2D_DW = 58
-    GGML_OP_CONV_TRANSPOSE_2D = 59
-    GGML_OP_POOL_1D = 60
-    GGML_OP_POOL_2D = 61
-    GGML_OP_POOL_2D_BACK = 62
-    GGML_OP_UPSCALE = 63
-    GGML_OP_PAD = 64
-    GGML_OP_PAD_REFLECT_1D = 65
-    GGML_OP_ROLL = 66
-    GGML_OP_ARANGE = 67
-    GGML_OP_TIMESTEP_EMBEDDING = 68
-    GGML_OP_ARGSORT = 69
-    GGML_OP_TOP_K = 70
-    GGML_OP_LEAKY_RELU = 71
-    GGML_OP_TRI = 72
-    GGML_OP_FILL = 73
-    GGML_OP_FLASH_ATTN_EXT = 74
-    GGML_OP_FLASH_ATTN_BACK = 75
-    GGML_OP_SSM_CONV = 76
-    GGML_OP_SSM_SCAN = 77
-    GGML_OP_WIN_PART = 78
-    GGML_OP_WIN_UNPART = 79
-    GGML_OP_GET_REL_POS = 80
-    GGML_OP_ADD_REL_POS = 81
-    GGML_OP_RWKV_WKV6 = 82
-    GGML_OP_GATED_LINEAR_ATTN = 83
-    GGML_OP_RWKV_WKV7 = 84
-    GGML_OP_SOLVE_TRI = 85
-    GGML_OP_GATED_DELTA_NET = 86
-    GGML_OP_LIGHTNING_INDEXER = 87
-    GGML_OP_DSV4_HC_COMB = 88
-    GGML_OP_DSV4_HC_PRE = 89
-    GGML_OP_DSV4_HC_POST = 90
-    GGML_OP_TOP_K_MASK = 91
-    GGML_OP_UNARY = 92
-    GGML_OP_MAP_CUSTOM1 = 93
-    GGML_OP_MAP_CUSTOM2 = 94
-    GGML_OP_MAP_CUSTOM3 = 95
-    GGML_OP_CUSTOM = 96
-    GGML_OP_CROSS_ENTROPY_LOSS = 97
-    GGML_OP_CROSS_ENTROPY_LOSS_BACK = 98
-    GGML_OP_OPT_STEP_ADAMW = 99
-    GGML_OP_OPT_STEP_SGD = 100
-    GGML_OP_GLU = 101
-    GGML_OP_COUNT = 102
+    GGML_OP_ACC = 4
+    GGML_OP_SUB = 5
+    GGML_OP_MUL = 6
+    GGML_OP_DIV = 7
+    GGML_OP_SQR = 8
+    GGML_OP_SQRT = 9
+    GGML_OP_LOG = 10
+    GGML_OP_SIN = 11
+    GGML_OP_COS = 12
+    GGML_OP_SUM = 13
+    GGML_OP_SUM_ROWS = 14
+    GGML_OP_CUMSUM = 15
+    GGML_OP_MEAN = 16
+    GGML_OP_ARGMAX = 17
+    GGML_OP_COUNT_EQUAL = 18
+    GGML_OP_REPEAT = 19
+    GGML_OP_REPEAT_BACK = 20
+    GGML_OP_CONCAT = 21
+    GGML_OP_SILU_BACK = 22
+    GGML_OP_NORM = 23
+    GGML_OP_RMS_NORM = 24
+    GGML_OP_RMS_NORM_BACK = 25
+    GGML_OP_GROUP_NORM = 26
+    GGML_OP_L2_NORM = 27
+    GGML_OP_MUL_MAT = 28
+    GGML_OP_MUL_MAT_ID = 29
+    GGML_OP_OUT_PROD = 30
+    GGML_OP_SCALE = 31
+    GGML_OP_SET = 32
+    GGML_OP_CPY = 33
+    GGML_OP_CONT = 34
+    GGML_OP_RESHAPE = 35
+    GGML_OP_VIEW = 36
+    GGML_OP_PERMUTE = 37
+    GGML_OP_TRANSPOSE = 38
+    GGML_OP_GET_ROWS = 39
+    GGML_OP_GET_ROWS_BACK = 40
+    GGML_OP_SET_ROWS = 41
+    GGML_OP_DIAG = 42
+    GGML_OP_SOFT_MAX = 43
+    GGML_OP_SOFT_MAX_BACK = 44
+    GGML_OP_ROPE = 45
+    GGML_OP_ROPE_BACK = 46
+    GGML_OP_CLAMP = 47
+    GGML_OP_CONV_TRANSPOSE_1D = 48
+    GGML_OP_IM2COL = 49
+    GGML_OP_IM2COL_BACK = 50
+    GGML_OP_IM2COL_3D = 51
+    GGML_OP_COL2IM_1D = 52
+    GGML_OP_CONV_2D = 53
+    GGML_OP_CONV_3D = 54
+    GGML_OP_CONV_2D_DW = 55
+    GGML_OP_CONV_TRANSPOSE_2D = 56
+    GGML_OP_POOL_1D = 57
+    GGML_OP_POOL_2D = 58
+    GGML_OP_POOL_2D_BACK = 59
+    GGML_OP_UPSCALE = 60
+    GGML_OP_PAD = 61
+    GGML_OP_PAD_REFLECT_1D = 62
+    GGML_OP_ROLL = 63
+    GGML_OP_ARANGE = 64
+    GGML_OP_TIMESTEP_EMBEDDING = 65
+    GGML_OP_ARGSORT = 66
+    GGML_OP_TOP_K = 67
+    GGML_OP_LEAKY_RELU = 68
+    GGML_OP_TRI = 69
+    GGML_OP_FILL = 70
+    GGML_OP_FLASH_ATTN_EXT = 71
+    GGML_OP_FLASH_ATTN_BACK = 72
+    GGML_OP_SSM_CONV = 73
+    GGML_OP_SSM_SCAN = 74
+    GGML_OP_WIN_PART = 75
+    GGML_OP_WIN_UNPART = 76
+    GGML_OP_GET_REL_POS = 77
+    GGML_OP_ADD_REL_POS = 78
+    GGML_OP_RWKV_WKV6 = 79
+    GGML_OP_GATED_LINEAR_ATTN = 80
+    GGML_OP_RWKV_WKV7 = 81
+    GGML_OP_SOLVE_TRI = 82
+    GGML_OP_GATED_DELTA_NET = 83
+    GGML_OP_LIGHTNING_INDEXER = 84
+    GGML_OP_DSV4_HC_COMB = 85
+    GGML_OP_DSV4_HC_PRE = 86
+    GGML_OP_DSV4_HC_POST = 87
+    GGML_OP_TOP_K_MASK = 88
+    GGML_OP_UNARY = 89
+    GGML_OP_MAP_CUSTOM1 = 90
+    GGML_OP_MAP_CUSTOM2 = 91
+    GGML_OP_MAP_CUSTOM3 = 92
+    GGML_OP_CUSTOM = 93
+    GGML_OP_CROSS_ENTROPY_LOSS = 94
+    GGML_OP_CROSS_ENTROPY_LOSS_BACK = 95
+    GGML_OP_OPT_STEP_ADAMW = 96
+    GGML_OP_OPT_STEP_SGD = 97
+    GGML_OP_GLU = 98
+    GGML_OP_SLEEP = 99
+    GGML_OP_SIGMOID_BACK = 100
+    GGML_OP_COUNT = 101
 end
 
 struct ggml_tensor
@@ -562,6 +589,10 @@ function ggml_backend_tensor_copy(src, dst)
     @ccall libllama.ggml_backend_tensor_copy(src::Ptr{ggml_tensor}, dst::Ptr{ggml_tensor})::Cvoid
 end
 
+function ggml_backend_tensor_copy_n(srcs, dsts, n_tensors)
+    @ccall libllama.ggml_backend_tensor_copy_n(srcs::Ptr{Ptr{ggml_tensor}}, dsts::Ptr{Ptr{ggml_tensor}}, n_tensors::size_t)::Cvoid
+end
+
 const ggml_guid = NTuple{16, uint8_t}
 
 const ggml_guid_t = Ptr{ggml_guid}
@@ -624,6 +655,14 @@ end
 
 function ggml_backend_tensor_get_2d(tensor, data, offset, size, n_copies, stride_tensor, stride_data)
     @ccall libllama.ggml_backend_tensor_get_2d(tensor::Ptr{ggml_tensor}, data::Ptr{Cvoid}, offset::size_t, size::size_t, n_copies::size_t, stride_tensor::size_t, stride_data::size_t)::Cvoid
+end
+
+function ggml_backend_tensor_set_n(tensors, data, offsets, sizes, data_offsets, n_tensors)
+    @ccall libllama.ggml_backend_tensor_set_n(tensors::Ptr{Ptr{ggml_tensor}}, data::Ptr{Cvoid}, offsets::Ptr{size_t}, sizes::Ptr{size_t}, data_offsets::Ptr{size_t}, n_tensors::size_t)::Cvoid
+end
+
+function ggml_backend_tensor_get_n(tensors, data, offsets, sizes, data_offsets, n_tensors)
+    @ccall libllama.ggml_backend_tensor_get_n(tensors::Ptr{Ptr{ggml_tensor}}, data::Ptr{Cvoid}, offsets::Ptr{size_t}, sizes::Ptr{size_t}, data_offsets::Ptr{size_t}, n_tensors::size_t)::Cvoid
 end
 
 function ggml_backend_tensor_memset(tensor, value, offset, size)
@@ -708,6 +747,7 @@ struct ggml_backend_dev_caps
     buffer_from_host_ptr::Bool
     events::Bool
     mmap_support::Bool
+    fast_async_host_input::Bool
 end
 
 mutable struct ggml_backend_dev_props
@@ -792,6 +832,12 @@ end
 # typedef void * ( * ggml_backend_comm_init_t ) ( ggml_backend_t * backends , size_t n_backends )
 const ggml_backend_comm_init_t = Ptr{Cvoid}
 
+# typedef bool ( * ggml_backend_comm_bootstrap_callback ) ( void * user_data , const void * send_buf , void * recv_buf , size_t size )
+const ggml_backend_comm_bootstrap_callback = Ptr{Cvoid}
+
+# typedef void * ( * ggml_backend_comm_init_rank_t ) ( ggml_backend_t backend , int rank , int world_size , ggml_backend_comm_bootstrap_callback bootstrap_callback , void * bootstrap_callback_data )
+const ggml_backend_comm_init_rank_t = Ptr{Cvoid}
+
 # typedef void ( * ggml_backend_comm_free_t ) ( void * comm_ctx )
 const ggml_backend_comm_free_t = Ptr{Cvoid}
 
@@ -806,6 +852,9 @@ const ggml_backend_set_n_threads_t = Ptr{Cvoid}
 
 # typedef ggml_backend_buffer_type_t * ( * ggml_backend_dev_get_extra_bufts_t ) ( ggml_backend_dev_t device )
 const ggml_backend_dev_get_extra_bufts_t = Ptr{Cvoid}
+
+# typedef void ( * ggml_backend_dev_graph_preprocess_t ) ( ggml_backend_dev_t device , const struct ggml_cgraph * graph )
+const ggml_backend_dev_graph_preprocess_t = Ptr{Cvoid}
 
 # typedef void ( * ggml_backend_set_abort_callback_t ) ( ggml_backend_t backend , ggml_abort_callback abort_callback , void * abort_callback_data )
 const ggml_backend_set_abort_callback_t = Ptr{Cvoid}
@@ -1373,6 +1422,234 @@ function ggml_cpu_bf16_to_fp32(arg1, arg2, arg3)
     @ccall libllama.ggml_cpu_bf16_to_fp32(arg1::Ptr{ggml_bf16_t}, arg2::Ptr{Cfloat}, arg3::int64_t)::Cvoid
 end
 
+mutable struct ggml_opt_dataset end
+
+mutable struct ggml_opt_context end
+
+mutable struct ggml_opt_result end
+
+const ggml_opt_dataset_t = Ptr{ggml_opt_dataset}
+
+const ggml_opt_context_t = Ptr{ggml_opt_context}
+
+const ggml_opt_result_t = Ptr{ggml_opt_result}
+
+@cenum ggml_opt_loss_type::UInt32 begin
+    GGML_OPT_LOSS_TYPE_MEAN = 0
+    GGML_OPT_LOSS_TYPE_SUM = 1
+    GGML_OPT_LOSS_TYPE_CROSS_ENTROPY = 2
+    GGML_OPT_LOSS_TYPE_MEAN_SQUARED_ERROR = 3
+end
+
+function ggml_opt_dataset_init(type_data, type_label, ne_datapoint, ne_label, ndata, ndata_shard)
+    @ccall libllama.ggml_opt_dataset_init(type_data::ggml_type, type_label::ggml_type, ne_datapoint::int64_t, ne_label::int64_t, ndata::int64_t, ndata_shard::int64_t)::ggml_opt_dataset_t
+end
+
+function ggml_opt_dataset_free(dataset)
+    @ccall libllama.ggml_opt_dataset_free(dataset::ggml_opt_dataset_t)::Cvoid
+end
+
+function ggml_opt_dataset_ndata(dataset)
+    @ccall libllama.ggml_opt_dataset_ndata(dataset::ggml_opt_dataset_t)::int64_t
+end
+
+function ggml_opt_dataset_data(dataset)
+    @ccall libllama.ggml_opt_dataset_data(dataset::ggml_opt_dataset_t)::Ptr{ggml_tensor}
+end
+
+function ggml_opt_dataset_labels(dataset)
+    @ccall libllama.ggml_opt_dataset_labels(dataset::ggml_opt_dataset_t)::Ptr{ggml_tensor}
+end
+
+function ggml_opt_dataset_shuffle(opt_ctx, dataset, idata)
+    @ccall libllama.ggml_opt_dataset_shuffle(opt_ctx::ggml_opt_context_t, dataset::ggml_opt_dataset_t, idata::int64_t)::Cvoid
+end
+
+function ggml_opt_dataset_get_batch(dataset, data_batch, labels_batch, ibatch)
+    @ccall libllama.ggml_opt_dataset_get_batch(dataset::ggml_opt_dataset_t, data_batch::Ptr{ggml_tensor}, labels_batch::Ptr{ggml_tensor}, ibatch::int64_t)::Cvoid
+end
+
+function ggml_opt_dataset_get_batch_host(dataset, data_batch, nb_data_batch, labels_batch, ibatch)
+    @ccall libllama.ggml_opt_dataset_get_batch_host(dataset::ggml_opt_dataset_t, data_batch::Ptr{Cvoid}, nb_data_batch::size_t, labels_batch::Ptr{Cvoid}, ibatch::int64_t)::Cvoid
+end
+
+@cenum ggml_opt_build_type::UInt32 begin
+    GGML_OPT_BUILD_TYPE_FORWARD = 10
+    GGML_OPT_BUILD_TYPE_GRAD = 20
+    GGML_OPT_BUILD_TYPE_OPT = 30
+end
+
+@cenum ggml_opt_optimizer_type::UInt32 begin
+    GGML_OPT_OPTIMIZER_TYPE_ADAMW = 0
+    GGML_OPT_OPTIMIZER_TYPE_SGD = 1
+    GGML_OPT_OPTIMIZER_TYPE_COUNT = 2
+end
+
+struct ggml_opt_optimizer_params
+    data::NTuple{28, UInt8}
+end
+
+function Base.getproperty(x::Ptr{ggml_opt_optimizer_params}, f::Symbol)
+    f === :adamw && return Ptr{__JL_Ctag_1}(x + 0)
+    f === :sgd && return Ptr{__JL_Ctag_2}(x + 20)
+    return getfield(x, f)
+end
+
+function Base.getproperty(x::ggml_opt_optimizer_params, f::Symbol)
+    r = Ref{ggml_opt_optimizer_params}(x)
+    ptr = Base.unsafe_convert(Ptr{ggml_opt_optimizer_params}, r)
+    fptr = getproperty(ptr, f)
+    GC.@preserve r unsafe_load(fptr)
+end
+
+function Base.setproperty!(x::Ptr{ggml_opt_optimizer_params}, f::Symbol, v)
+    unsafe_store!(getproperty(x, f), v)
+end
+
+function Base.propertynames(x::ggml_opt_optimizer_params, private::Bool = false)
+    (:adamw, :sgd, if private
+            fieldnames(typeof(x))
+        else
+            ()
+        end...)
+end
+
+# typedef struct ggml_opt_optimizer_params ( * ggml_opt_get_optimizer_params ) ( void * userdata )
+const ggml_opt_get_optimizer_params = Ptr{Cvoid}
+
+function ggml_opt_get_default_optimizer_params(userdata)
+    @ccall libllama.ggml_opt_get_default_optimizer_params(userdata::Ptr{Cvoid})::ggml_opt_optimizer_params
+end
+
+function ggml_opt_get_constant_optimizer_params(userdata)
+    @ccall libllama.ggml_opt_get_constant_optimizer_params(userdata::Ptr{Cvoid})::ggml_opt_optimizer_params
+end
+
+mutable struct ggml_opt_params
+    backend_sched::ggml_backend_sched_t
+    ctx_compute::Ptr{ggml_context}
+    inputs::Ptr{ggml_tensor}
+    outputs::Ptr{ggml_tensor}
+    loss_type::ggml_opt_loss_type
+    build_type::ggml_opt_build_type
+    opt_period::int32_t
+    get_opt_pars::ggml_opt_get_optimizer_params
+    get_opt_pars_ud::Ptr{Cvoid}
+    optimizer::ggml_opt_optimizer_type
+    ggml_opt_params() = new()
+end
+
+function ggml_opt_default_params(backend_sched, loss_type)
+    @ccall libllama.ggml_opt_default_params(backend_sched::ggml_backend_sched_t, loss_type::ggml_opt_loss_type)::ggml_opt_params
+end
+
+function ggml_opt_init(params)
+    @ccall libllama.ggml_opt_init(params::ggml_opt_params)::ggml_opt_context_t
+end
+
+function ggml_opt_free(opt_ctx)
+    @ccall libllama.ggml_opt_free(opt_ctx::ggml_opt_context_t)::Cvoid
+end
+
+function ggml_opt_reset(opt_ctx, optimizer)
+    @ccall libllama.ggml_opt_reset(opt_ctx::ggml_opt_context_t, optimizer::Bool)::Cvoid
+end
+
+function ggml_opt_static_graphs(opt_ctx)
+    @ccall libllama.ggml_opt_static_graphs(opt_ctx::ggml_opt_context_t)::Bool
+end
+
+function ggml_opt_inputs(opt_ctx)
+    @ccall libllama.ggml_opt_inputs(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
+end
+
+function ggml_opt_outputs(opt_ctx)
+    @ccall libllama.ggml_opt_outputs(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
+end
+
+function ggml_opt_labels(opt_ctx)
+    @ccall libllama.ggml_opt_labels(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
+end
+
+function ggml_opt_loss(opt_ctx)
+    @ccall libllama.ggml_opt_loss(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
+end
+
+function ggml_opt_pred(opt_ctx)
+    @ccall libllama.ggml_opt_pred(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
+end
+
+function ggml_opt_ncorrect(opt_ctx)
+    @ccall libllama.ggml_opt_ncorrect(opt_ctx::ggml_opt_context_t)::Ptr{ggml_tensor}
+end
+
+function ggml_opt_grad_acc(opt_ctx, node)
+    @ccall libllama.ggml_opt_grad_acc(opt_ctx::ggml_opt_context_t, node::Ptr{ggml_tensor})::Ptr{ggml_tensor}
+end
+
+function ggml_opt_context_optimizer_type(arg1)
+    @ccall libllama.ggml_opt_context_optimizer_type(arg1::ggml_opt_context_t)::ggml_opt_optimizer_type
+end
+
+function ggml_opt_optimizer_name(arg1)
+    @ccall libllama.ggml_opt_optimizer_name(arg1::ggml_opt_optimizer_type)::Ptr{Cchar}
+end
+
+function ggml_opt_result_init()
+    @ccall libllama.ggml_opt_result_init()::ggml_opt_result_t
+end
+
+function ggml_opt_result_free(result)
+    @ccall libllama.ggml_opt_result_free(result::ggml_opt_result_t)::Cvoid
+end
+
+function ggml_opt_result_reset(result)
+    @ccall libllama.ggml_opt_result_reset(result::ggml_opt_result_t)::Cvoid
+end
+
+function ggml_opt_result_ndata(result, ndata)
+    @ccall libllama.ggml_opt_result_ndata(result::ggml_opt_result_t, ndata::Ptr{int64_t})::Cvoid
+end
+
+function ggml_opt_result_loss(result, loss, unc)
+    @ccall libllama.ggml_opt_result_loss(result::ggml_opt_result_t, loss::Ptr{Cdouble}, unc::Ptr{Cdouble})::Cvoid
+end
+
+function ggml_opt_result_pred(result, pred)
+    @ccall libllama.ggml_opt_result_pred(result::ggml_opt_result_t, pred::Ptr{int32_t})::Cvoid
+end
+
+function ggml_opt_result_accuracy(result, accuracy, unc)
+    @ccall libllama.ggml_opt_result_accuracy(result::ggml_opt_result_t, accuracy::Ptr{Cdouble}, unc::Ptr{Cdouble})::Cvoid
+end
+
+function ggml_opt_prepare_alloc(opt_ctx, ctx_compute, gf, inputs, outputs)
+    @ccall libllama.ggml_opt_prepare_alloc(opt_ctx::ggml_opt_context_t, ctx_compute::Ptr{ggml_context}, gf::Ptr{ggml_cgraph}, inputs::Ptr{ggml_tensor}, outputs::Ptr{ggml_tensor})::Cvoid
+end
+
+function ggml_opt_alloc(opt_ctx, backward)
+    @ccall libllama.ggml_opt_alloc(opt_ctx::ggml_opt_context_t, backward::Bool)::Cvoid
+end
+
+function ggml_opt_eval(opt_ctx, result)
+    @ccall libllama.ggml_opt_eval(opt_ctx::ggml_opt_context_t, result::ggml_opt_result_t)::Cvoid
+end
+
+# typedef void ( * ggml_opt_epoch_callback ) ( bool train , // true after training evaluation, false after validation evaluation ggml_opt_context_t opt_ctx , ggml_opt_dataset_t dataset , ggml_opt_result_t result , // result associated with the dataset subsection int64_t ibatch , // number of batches that have been evaluated so far int64_t ibatch_max , // total number of batches in this dataset subsection int64_t t_start_us )
+const ggml_opt_epoch_callback = Ptr{Cvoid}
+
+function ggml_opt_epoch(opt_ctx, dataset, result_train, result_eval, idata_split, callback_train, callback_eval)
+    @ccall libllama.ggml_opt_epoch(opt_ctx::ggml_opt_context_t, dataset::ggml_opt_dataset_t, result_train::ggml_opt_result_t, result_eval::ggml_opt_result_t, idata_split::int64_t, callback_train::ggml_opt_epoch_callback, callback_eval::ggml_opt_epoch_callback)::Cvoid
+end
+
+function ggml_opt_epoch_callback_progress_bar(train, opt_ctx, dataset, result, ibatch, ibatch_max, t_start_us)
+    @ccall libllama.ggml_opt_epoch_callback_progress_bar(train::Bool, opt_ctx::ggml_opt_context_t, dataset::ggml_opt_dataset_t, result::ggml_opt_result_t, ibatch::int64_t, ibatch_max::int64_t, t_start_us::int64_t)::Cvoid
+end
+
+function ggml_opt_fit(backend_sched, ctx_compute, inputs, outputs, dataset, loss_type, optimizer, get_opt_pars, nepoch, nbatch_logical, val_split, silent)
+    @ccall libllama.ggml_opt_fit(backend_sched::ggml_backend_sched_t, ctx_compute::Ptr{ggml_context}, inputs::Ptr{ggml_tensor}, outputs::Ptr{ggml_tensor}, dataset::ggml_opt_dataset_t, loss_type::ggml_opt_loss_type, optimizer::ggml_opt_optimizer_type, get_opt_pars::ggml_opt_get_optimizer_params, nepoch::int64_t, nbatch_logical::int64_t, val_split::Cfloat, silent::Bool)::Cvoid
+end
+
 # typedef void ( * ggml_abort_callback_t ) ( const char * error_message )
 const ggml_abort_callback_t = Ptr{Cvoid}
 
@@ -1420,11 +1697,15 @@ function ggml_fp32_to_bf16_row(arg1, arg2, arg3)
     @ccall libllama.ggml_fp32_to_bf16_row(arg1::Ptr{Cfloat}, arg2::Ptr{ggml_bf16_t}, arg3::int64_t)::Cvoid
 end
 
+mutable struct ggml_fp8_e4m3_t
+    bits::uint8_t
+    ggml_fp8_e4m3_t() = new()
+end
+
 mutable struct ggml_object end
 
 @cenum ggml_prec::UInt32 begin
     GGML_PREC_UNDEFINED = 0
-    GGML_PREC_DEFAULT = 0
     GGML_PREC_F32 = 10
     GGML_PREC_BF16 = 15
     GGML_PREC_F16 = 20
@@ -1466,6 +1747,7 @@ end
     GGML_FTYPE_MOSTLY_NVFP4 = 26
     GGML_FTYPE_MOSTLY_Q1_0 = 27
     GGML_FTYPE_MOSTLY_Q2_0 = 28
+    GGML_FTYPE_MOSTLY_F8_E4M3 = 29
 end
 
 @cenum ggml_unary_op::UInt32 begin
@@ -1542,6 +1824,8 @@ mutable struct ggml_init_params
     ggml_init_params() = new()
 end
 
+const ggml_tensor_t = Ptr{ggml_tensor}
+
 function ggml_guid_matches(guid_a, guid_b)
     @ccall libllama.ggml_guid_matches(guid_a::ggml_guid_t, guid_b::ggml_guid_t)::Bool
 end
@@ -1575,7 +1859,7 @@ function ggml_cycles_per_ms()
 end
 
 function ggml_fopen(fname, mode)
-    @ccall libllama.ggml_fopen(fname::Ptr{Cchar}, mode::Ptr{Cchar})::Ptr{Cint}
+    @ccall libllama.ggml_fopen(fname::Ptr{Cchar}, mode::Ptr{Cchar})::Ptr{FILE}
 end
 
 function ggml_print_object(obj)
@@ -1614,10 +1898,6 @@ function ggml_row_size(type, ne)
     @ccall libllama.ggml_row_size(type::ggml_type, ne::int64_t)::size_t
 end
 
-function ggml_type_sizef(type)
-    @ccall libllama.ggml_type_sizef(type::ggml_type)::Cdouble
-end
-
 function ggml_type_name(type)
     @ccall libllama.ggml_type_name(type::ggml_type)::Ptr{Cchar}
 end
@@ -1648,6 +1928,10 @@ end
 
 function ggml_is_quantized(type)
     @ccall libllama.ggml_is_quantized(type::ggml_type)::Bool
+end
+
+function ggml_needs_scale(type)
+    @ccall libllama.ggml_needs_scale(type::ggml_type)::Bool
 end
 
 function ggml_ftype_to_ggml_type(ftype)
@@ -1898,14 +2182,6 @@ function ggml_add_id(ctx, a, b, ids)
     @ccall libllama.ggml_add_id(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, ids::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
 
-function ggml_add1(ctx, a, b)
-    @ccall libllama.ggml_add1(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor})::Ptr{ggml_tensor}
-end
-
-function ggml_add1_inplace(ctx, a, b)
-    @ccall libllama.ggml_add1_inplace(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor})::Ptr{ggml_tensor}
-end
-
 function ggml_acc(ctx, a, b, nb1, nb2, nb3, offset)
     @ccall libllama.ggml_acc(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, nb1::size_t, nb2::size_t, nb3::size_t, offset::size_t)::Ptr{ggml_tensor}
 end
@@ -2138,6 +2414,10 @@ function ggml_silu_back(ctx, a, b)
     @ccall libllama.ggml_silu_back(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
 
+function ggml_sigmoid_back(ctx, a, b)
+    @ccall libllama.ggml_sigmoid_back(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor})::Ptr{ggml_tensor}
+end
+
 function ggml_hardswish(ctx, a)
     @ccall libllama.ggml_hardswish(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
@@ -2322,8 +2602,8 @@ function ggml_mul_mat(ctx, a, b)
     @ccall libllama.ggml_mul_mat(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
 
-function ggml_mul_mat_set_prec(a, prec)
-    @ccall libllama.ggml_mul_mat_set_prec(a::Ptr{ggml_tensor}, prec::ggml_prec)::Cvoid
+function ggml_mul_mat_ext(ctx, a, b, scale_a, scale_b)
+    @ccall libllama.ggml_mul_mat_ext(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, scale_a::Ptr{ggml_tensor}, scale_b::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
 
 function ggml_mul_mat_set_hint(a, hint)
@@ -2332,6 +2612,10 @@ end
 
 function ggml_mul_mat_id(ctx, as, b, ids)
     @ccall libllama.ggml_mul_mat_id(ctx::Ptr{ggml_context}, as::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, ids::Ptr{ggml_tensor})::Ptr{ggml_tensor}
+end
+
+function ggml_mul_mat_id_ext(ctx, as, b, ids, scale_as, scale_b)
+    @ccall libllama.ggml_mul_mat_id_ext(ctx::Ptr{ggml_context}, as::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, ids::Ptr{ggml_tensor}, scale_as::Ptr{ggml_tensor}, scale_b::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
 
 function ggml_out_prod(ctx, a, b)
@@ -2466,22 +2750,6 @@ function ggml_diag(ctx, a)
     @ccall libllama.ggml_diag(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor})::Ptr{ggml_tensor}
 end
 
-function ggml_diag_mask_inf(ctx, a, n_past)
-    @ccall libllama.ggml_diag_mask_inf(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, n_past::Cint)::Ptr{ggml_tensor}
-end
-
-function ggml_diag_mask_inf_inplace(ctx, a, n_past)
-    @ccall libllama.ggml_diag_mask_inf_inplace(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, n_past::Cint)::Ptr{ggml_tensor}
-end
-
-function ggml_diag_mask_zero(ctx, a, n_past)
-    @ccall libllama.ggml_diag_mask_zero(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, n_past::Cint)::Ptr{ggml_tensor}
-end
-
-function ggml_diag_mask_zero_inplace(ctx, a, n_past)
-    @ccall libllama.ggml_diag_mask_zero_inplace(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, n_past::Cint)::Ptr{ggml_tensor}
-end
-
 function ggml_clamp(ctx, a, min, max)
     @ccall libllama.ggml_clamp(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, min::Cfloat, max::Cfloat)::Ptr{ggml_tensor}
 end
@@ -2542,18 +2810,6 @@ function ggml_rope_multi_inplace(ctx, a, b, c, n_dims, sections, mode, n_ctx_ori
     @ccall libllama.ggml_rope_multi_inplace(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, c::Ptr{ggml_tensor}, n_dims::Cint, sections::Ptr{Cint}, mode::Cint, n_ctx_orig::Cint, freq_base::Cfloat, freq_scale::Cfloat, ext_factor::Cfloat, attn_factor::Cfloat, beta_fast::Cfloat, beta_slow::Cfloat)::Ptr{ggml_tensor}
 end
 
-function ggml_rope_custom(ctx, a, b, n_dims, mode, n_ctx_orig, freq_base, freq_scale, ext_factor, attn_factor, beta_fast, beta_slow)
-    @ccall libllama.ggml_rope_custom(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, n_dims::Cint, mode::Cint, n_ctx_orig::Cint, freq_base::Cfloat, freq_scale::Cfloat, ext_factor::Cfloat, attn_factor::Cfloat, beta_fast::Cfloat, beta_slow::Cfloat)::Ptr{ggml_tensor}
-end
-
-function ggml_rope_custom_inplace(ctx, a, b, n_dims, mode, n_ctx_orig, freq_base, freq_scale, ext_factor, attn_factor, beta_fast, beta_slow)
-    @ccall libllama.ggml_rope_custom_inplace(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, n_dims::Cint, mode::Cint, n_ctx_orig::Cint, freq_base::Cfloat, freq_scale::Cfloat, ext_factor::Cfloat, attn_factor::Cfloat, beta_fast::Cfloat, beta_slow::Cfloat)::Ptr{ggml_tensor}
-end
-
-function ggml_rope_yarn_corr_dims(n_dims, n_ctx_orig, freq_base, beta_fast, beta_slow, dims)
-    @ccall libllama.ggml_rope_yarn_corr_dims(n_dims::Cint, n_ctx_orig::Cint, freq_base::Cfloat, beta_fast::Cfloat, beta_slow::Cfloat, dims::Ptr{Cfloat})::Cvoid
-end
-
 function ggml_rope_ext_back(ctx, a, b, c, n_dims, mode, n_ctx_orig, freq_base, freq_scale, ext_factor, attn_factor, beta_fast, beta_slow)
     @ccall libllama.ggml_rope_ext_back(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, c::Ptr{ggml_tensor}, n_dims::Cint, mode::Cint, n_ctx_orig::Cint, freq_base::Cfloat, freq_scale::Cfloat, ext_factor::Cfloat, attn_factor::Cfloat, beta_fast::Cfloat, beta_slow::Cfloat)::Ptr{ggml_tensor}
 end
@@ -2564,6 +2820,10 @@ end
 
 function ggml_rope_set_offset(a, n_offs)
     @ccall libllama.ggml_rope_set_offset(a::Ptr{ggml_tensor}, n_offs::Cint)::Ptr{ggml_tensor}
+end
+
+function ggml_rope_set_truncate(a, truncate)
+    @ccall libllama.ggml_rope_set_truncate(a::Ptr{ggml_tensor}, truncate::Bool)::Ptr{ggml_tensor}
 end
 
 function ggml_im2col(ctx, a, b, s0, s1, p0, p1, d0, d1, is_2D, dst_type)
@@ -2672,10 +2932,6 @@ function ggml_upscale(ctx, a, scale_factor, mode)
     @ccall libllama.ggml_upscale(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, scale_factor::Cint, mode::ggml_scale_mode)::Ptr{ggml_tensor}
 end
 
-function ggml_upscale_ext(ctx, a, ne0, ne1, ne2, ne3, mode)
-    @ccall libllama.ggml_upscale_ext(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, ne0::Cint, ne1::Cint, ne2::Cint, ne3::Cint, mode::ggml_scale_mode)::Ptr{ggml_tensor}
-end
-
 function ggml_interpolate(ctx, a, ne0, ne1, ne2, ne3, mode)
     @ccall libllama.ggml_interpolate(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, ne0::int64_t, ne1::int64_t, ne2::int64_t, ne3::int64_t, mode::uint32_t)::Ptr{ggml_tensor}
 end
@@ -2745,8 +3001,8 @@ function ggml_flash_attn_ext(ctx, q, k, v, mask, scale, max_bias, logit_softcap)
     @ccall libllama.ggml_flash_attn_ext(ctx::Ptr{ggml_context}, q::Ptr{ggml_tensor}, k::Ptr{ggml_tensor}, v::Ptr{ggml_tensor}, mask::Ptr{ggml_tensor}, scale::Cfloat, max_bias::Cfloat, logit_softcap::Cfloat)::Ptr{ggml_tensor}
 end
 
-function ggml_flash_attn_ext_set_prec(a, prec)
-    @ccall libllama.ggml_flash_attn_ext_set_prec(a::Ptr{ggml_tensor}, prec::ggml_prec)::Cvoid
+function ggml_flash_attn_ext_rows(ctx, q, k, v, mask, kv_rows, scale, max_bias, logit_softcap)
+    @ccall libllama.ggml_flash_attn_ext_rows(ctx::Ptr{ggml_context}, q::Ptr{ggml_tensor}, k::Ptr{ggml_tensor}, v::Ptr{ggml_tensor}, mask::Ptr{ggml_tensor}, kv_rows::Ptr{ggml_tensor}, scale::Cfloat, max_bias::Cfloat, logit_softcap::Cfloat)::Ptr{ggml_tensor}
 end
 
 function ggml_flash_attn_ext_get_prec(a)
@@ -2757,8 +3013,24 @@ function ggml_flash_attn_ext_set_n_kv_max(a, n_kv_max)
     @ccall libllama.ggml_flash_attn_ext_set_n_kv_max(a::Ptr{ggml_tensor}, n_kv_max::int32_t)::Cvoid
 end
 
+function ggml_flash_attn_ext_set_sinks(a, sinks)
+    @ccall libllama.ggml_flash_attn_ext_set_sinks(a::Ptr{ggml_tensor}, sinks::Ptr{ggml_tensor})::Cvoid
+end
+
 function ggml_flash_attn_ext_add_sinks(a, sinks)
     @ccall libllama.ggml_flash_attn_ext_add_sinks(a::Ptr{ggml_tensor}, sinks::Ptr{ggml_tensor})::Cvoid
+end
+
+function ggml_flash_attn_ext_set_bias(a, bias, bias_idxs)
+    @ccall libllama.ggml_flash_attn_ext_set_bias(a::Ptr{ggml_tensor}, bias::Ptr{ggml_tensor}, bias_idxs::Ptr{ggml_tensor})::Cvoid
+end
+
+function ggml_flash_attn_ext_has_indexed_bias(a)
+    @ccall libllama.ggml_flash_attn_ext_has_indexed_bias(a::Ptr{ggml_tensor})::Bool
+end
+
+function ggml_flash_attn_ext_add_indexed_bias(a, bias, bias_idxs)
+    @ccall libllama.ggml_flash_attn_ext_add_indexed_bias(a::Ptr{ggml_tensor}, bias::Ptr{ggml_tensor}, bias_idxs::Ptr{ggml_tensor})::Cvoid
 end
 
 function ggml_flash_attn_back(ctx, q, k, v, d, masked)
@@ -2815,6 +3087,10 @@ end
 
 function ggml_solve_tri(ctx, a, b, left, lower, uni)
     @ccall libllama.ggml_solve_tri(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, b::Ptr{ggml_tensor}, left::Bool, lower::Bool, uni::Bool)::Ptr{ggml_tensor}
+end
+
+function ggml_gated_delta_net_ext(ctx, q, k, v, g, beta, state, pend_k, pend_v, pend_gb, n_rep, keep)
+    @ccall libllama.ggml_gated_delta_net_ext(ctx::Ptr{ggml_context}, q::Ptr{ggml_tensor}, k::Ptr{ggml_tensor}, v::Ptr{ggml_tensor}, g::Ptr{ggml_tensor}, beta::Ptr{ggml_tensor}, state::Ptr{ggml_tensor}, pend_k::Ptr{ggml_tensor}, pend_v::Ptr{ggml_tensor}, pend_gb::Ptr{ggml_tensor}, n_rep::Ptr{ggml_tensor}, keep::Bool)::Ptr{ggml_tensor}
 end
 
 function ggml_gated_delta_net(ctx, q, k, v, g, beta, state, K)
@@ -2887,6 +3163,10 @@ end
 
 function ggml_custom_inplace(ctx, a, args, n_args, fun, n_tasks, userdata)
     @ccall libllama.ggml_custom_inplace(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, args::Ptr{Ptr{ggml_tensor}}, n_args::Cint, fun::ggml_custom_op_t, n_tasks::Cint, userdata::Ptr{Cvoid})::Ptr{ggml_tensor}
+end
+
+function ggml_sleep(ctx, a, us)
+    @ccall libllama.ggml_sleep(ctx::Ptr{ggml_context}, a::Ptr{ggml_tensor}, us::int32_t)::Ptr{ggml_tensor}
 end
 
 function ggml_cross_entropy_loss(ctx, a, b)
@@ -3052,6 +3332,278 @@ end
 
 function ggml_threadpool_params_match(p0, p1)
     @ccall libllama.ggml_threadpool_params_match(p0::Ptr{ggml_threadpool_params}, p1::Ptr{ggml_threadpool_params})::Bool
+end
+
+@cenum gguf_type::UInt32 begin
+    GGUF_TYPE_UINT8 = 0
+    GGUF_TYPE_INT8 = 1
+    GGUF_TYPE_UINT16 = 2
+    GGUF_TYPE_INT16 = 3
+    GGUF_TYPE_UINT32 = 4
+    GGUF_TYPE_INT32 = 5
+    GGUF_TYPE_FLOAT32 = 6
+    GGUF_TYPE_BOOL = 7
+    GGUF_TYPE_STRING = 8
+    GGUF_TYPE_ARRAY = 9
+    GGUF_TYPE_UINT64 = 10
+    GGUF_TYPE_INT64 = 11
+    GGUF_TYPE_FLOAT64 = 12
+    GGUF_TYPE_COUNT = 13
+end
+
+mutable struct gguf_context end
+
+mutable struct gguf_init_params
+    no_alloc::Bool
+    ctx::Ptr{Ptr{ggml_context}}
+    gguf_init_params() = new()
+end
+
+# typedef size_t ( * gguf_reader_callback_t ) ( void * userdata , void * output , uint64_t offset , size_t len )
+const gguf_reader_callback_t = Ptr{Cvoid}
+
+function gguf_init_empty()
+    @ccall libllama.gguf_init_empty()::Ptr{gguf_context}
+end
+
+function gguf_init_from_file_ptr(file, params)
+    @ccall libllama.gguf_init_from_file_ptr(file::Ptr{FILE}, params::gguf_init_params)::Ptr{gguf_context}
+end
+
+function gguf_init_from_file(fname, params)
+    @ccall libllama.gguf_init_from_file(fname::Ptr{Cchar}, params::gguf_init_params)::Ptr{gguf_context}
+end
+
+function gguf_init_from_buffer(data, size, params)
+    @ccall libllama.gguf_init_from_buffer(data::Ptr{Cvoid}, size::size_t, params::gguf_init_params)::Ptr{gguf_context}
+end
+
+function gguf_init_from_callback(callback, userdata, max_chunk_read, max_expected_size, params)
+    @ccall libllama.gguf_init_from_callback(callback::gguf_reader_callback_t, userdata::Ptr{Cvoid}, max_chunk_read::size_t, max_expected_size::uint64_t, params::gguf_init_params)::Ptr{gguf_context}
+end
+
+function gguf_free(ctx)
+    @ccall libllama.gguf_free(ctx::Ptr{gguf_context})::Cvoid
+end
+
+function gguf_type_name(type)
+    @ccall libllama.gguf_type_name(type::gguf_type)::Ptr{Cchar}
+end
+
+function gguf_get_version(ctx)
+    @ccall libllama.gguf_get_version(ctx::Ptr{gguf_context})::uint32_t
+end
+
+function gguf_get_alignment(ctx)
+    @ccall libllama.gguf_get_alignment(ctx::Ptr{gguf_context})::size_t
+end
+
+function gguf_get_data_offset(ctx)
+    @ccall libllama.gguf_get_data_offset(ctx::Ptr{gguf_context})::size_t
+end
+
+function gguf_get_n_kv(ctx)
+    @ccall libllama.gguf_get_n_kv(ctx::Ptr{gguf_context})::int64_t
+end
+
+function gguf_find_key(ctx, key)
+    @ccall libllama.gguf_find_key(ctx::Ptr{gguf_context}, key::Ptr{Cchar})::int64_t
+end
+
+function gguf_get_key(ctx, key_id)
+    @ccall libllama.gguf_get_key(ctx::Ptr{gguf_context}, key_id::int64_t)::Ptr{Cchar}
+end
+
+function gguf_get_kv_type(ctx, key_id)
+    @ccall libllama.gguf_get_kv_type(ctx::Ptr{gguf_context}, key_id::int64_t)::gguf_type
+end
+
+function gguf_get_arr_type(ctx, key_id)
+    @ccall libllama.gguf_get_arr_type(ctx::Ptr{gguf_context}, key_id::int64_t)::gguf_type
+end
+
+function gguf_get_val_u8(ctx, key_id)
+    @ccall libllama.gguf_get_val_u8(ctx::Ptr{gguf_context}, key_id::int64_t)::uint8_t
+end
+
+function gguf_get_val_i8(ctx, key_id)
+    @ccall libllama.gguf_get_val_i8(ctx::Ptr{gguf_context}, key_id::int64_t)::int8_t
+end
+
+function gguf_get_val_u16(ctx, key_id)
+    @ccall libllama.gguf_get_val_u16(ctx::Ptr{gguf_context}, key_id::int64_t)::uint16_t
+end
+
+function gguf_get_val_i16(ctx, key_id)
+    @ccall libllama.gguf_get_val_i16(ctx::Ptr{gguf_context}, key_id::int64_t)::int16_t
+end
+
+function gguf_get_val_u32(ctx, key_id)
+    @ccall libllama.gguf_get_val_u32(ctx::Ptr{gguf_context}, key_id::int64_t)::uint32_t
+end
+
+function gguf_get_val_i32(ctx, key_id)
+    @ccall libllama.gguf_get_val_i32(ctx::Ptr{gguf_context}, key_id::int64_t)::int32_t
+end
+
+function gguf_get_val_f32(ctx, key_id)
+    @ccall libllama.gguf_get_val_f32(ctx::Ptr{gguf_context}, key_id::int64_t)::Cfloat
+end
+
+function gguf_get_val_u64(ctx, key_id)
+    @ccall libllama.gguf_get_val_u64(ctx::Ptr{gguf_context}, key_id::int64_t)::uint64_t
+end
+
+function gguf_get_val_i64(ctx, key_id)
+    @ccall libllama.gguf_get_val_i64(ctx::Ptr{gguf_context}, key_id::int64_t)::int64_t
+end
+
+function gguf_get_val_f64(ctx, key_id)
+    @ccall libllama.gguf_get_val_f64(ctx::Ptr{gguf_context}, key_id::int64_t)::Cdouble
+end
+
+function gguf_get_val_bool(ctx, key_id)
+    @ccall libllama.gguf_get_val_bool(ctx::Ptr{gguf_context}, key_id::int64_t)::Bool
+end
+
+function gguf_get_val_str(ctx, key_id)
+    @ccall libllama.gguf_get_val_str(ctx::Ptr{gguf_context}, key_id::int64_t)::Ptr{Cchar}
+end
+
+function gguf_get_val_data(ctx, key_id)
+    @ccall libllama.gguf_get_val_data(ctx::Ptr{gguf_context}, key_id::int64_t)::Ptr{Cvoid}
+end
+
+function gguf_get_arr_n(ctx, key_id)
+    @ccall libllama.gguf_get_arr_n(ctx::Ptr{gguf_context}, key_id::int64_t)::size_t
+end
+
+function gguf_get_arr_data(ctx, key_id)
+    @ccall libllama.gguf_get_arr_data(ctx::Ptr{gguf_context}, key_id::int64_t)::Ptr{Cvoid}
+end
+
+function gguf_get_arr_str(ctx, key_id, i)
+    @ccall libllama.gguf_get_arr_str(ctx::Ptr{gguf_context}, key_id::int64_t, i::size_t)::Ptr{Cchar}
+end
+
+function gguf_get_n_tensors(ctx)
+    @ccall libllama.gguf_get_n_tensors(ctx::Ptr{gguf_context})::int64_t
+end
+
+function gguf_find_tensor(ctx, name)
+    @ccall libllama.gguf_find_tensor(ctx::Ptr{gguf_context}, name::Ptr{Cchar})::int64_t
+end
+
+function gguf_get_tensor_offset(ctx, tensor_id)
+    @ccall libllama.gguf_get_tensor_offset(ctx::Ptr{gguf_context}, tensor_id::int64_t)::size_t
+end
+
+function gguf_get_tensor_name(ctx, tensor_id)
+    @ccall libllama.gguf_get_tensor_name(ctx::Ptr{gguf_context}, tensor_id::int64_t)::Ptr{Cchar}
+end
+
+function gguf_get_tensor_ne(ctx, tensor_id)
+    @ccall libllama.gguf_get_tensor_ne(ctx::Ptr{gguf_context}, tensor_id::int64_t)::Ptr{int64_t}
+end
+
+function gguf_get_tensor_type(ctx, tensor_id)
+    @ccall libllama.gguf_get_tensor_type(ctx::Ptr{gguf_context}, tensor_id::int64_t)::ggml_type
+end
+
+function gguf_get_tensor_size(ctx, tensor_id)
+    @ccall libllama.gguf_get_tensor_size(ctx::Ptr{gguf_context}, tensor_id::int64_t)::size_t
+end
+
+function gguf_remove_key(ctx, key)
+    @ccall libllama.gguf_remove_key(ctx::Ptr{gguf_context}, key::Ptr{Cchar})::int64_t
+end
+
+function gguf_set_val_u8(ctx, key, val)
+    @ccall libllama.gguf_set_val_u8(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::uint8_t)::Cvoid
+end
+
+function gguf_set_val_i8(ctx, key, val)
+    @ccall libllama.gguf_set_val_i8(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::int8_t)::Cvoid
+end
+
+function gguf_set_val_u16(ctx, key, val)
+    @ccall libllama.gguf_set_val_u16(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::uint16_t)::Cvoid
+end
+
+function gguf_set_val_i16(ctx, key, val)
+    @ccall libllama.gguf_set_val_i16(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::int16_t)::Cvoid
+end
+
+function gguf_set_val_u32(ctx, key, val)
+    @ccall libllama.gguf_set_val_u32(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::uint32_t)::Cvoid
+end
+
+function gguf_set_val_i32(ctx, key, val)
+    @ccall libllama.gguf_set_val_i32(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::int32_t)::Cvoid
+end
+
+function gguf_set_val_f32(ctx, key, val)
+    @ccall libllama.gguf_set_val_f32(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::Cfloat)::Cvoid
+end
+
+function gguf_set_val_u64(ctx, key, val)
+    @ccall libllama.gguf_set_val_u64(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::uint64_t)::Cvoid
+end
+
+function gguf_set_val_i64(ctx, key, val)
+    @ccall libllama.gguf_set_val_i64(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::int64_t)::Cvoid
+end
+
+function gguf_set_val_f64(ctx, key, val)
+    @ccall libllama.gguf_set_val_f64(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::Cdouble)::Cvoid
+end
+
+function gguf_set_val_bool(ctx, key, val)
+    @ccall libllama.gguf_set_val_bool(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::Bool)::Cvoid
+end
+
+function gguf_set_val_str(ctx, key, val)
+    @ccall libllama.gguf_set_val_str(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, val::Ptr{Cchar})::Cvoid
+end
+
+function gguf_set_arr_data(ctx, key, type, data, n)
+    @ccall libllama.gguf_set_arr_data(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, type::gguf_type, data::Ptr{Cvoid}, n::size_t)::Cvoid
+end
+
+function gguf_set_arr_str(ctx, key, data, n)
+    @ccall libllama.gguf_set_arr_str(ctx::Ptr{gguf_context}, key::Ptr{Cchar}, data::Ptr{Ptr{Cchar}}, n::size_t)::Cvoid
+end
+
+function gguf_set_kv(ctx, src)
+    @ccall libllama.gguf_set_kv(ctx::Ptr{gguf_context}, src::Ptr{gguf_context})::Cvoid
+end
+
+function gguf_add_tensor(ctx, tensor)
+    @ccall libllama.gguf_add_tensor(ctx::Ptr{gguf_context}, tensor::Ptr{ggml_tensor})::Cvoid
+end
+
+function gguf_set_tensor_type(ctx, name, type)
+    @ccall libllama.gguf_set_tensor_type(ctx::Ptr{gguf_context}, name::Ptr{Cchar}, type::ggml_type)::Cvoid
+end
+
+function gguf_set_tensor_data(ctx, name, data)
+    @ccall libllama.gguf_set_tensor_data(ctx::Ptr{gguf_context}, name::Ptr{Cchar}, data::Ptr{Cvoid})::Cvoid
+end
+
+function gguf_write_to_file_ptr(ctx, file, only_meta)
+    @ccall libllama.gguf_write_to_file_ptr(ctx::Ptr{gguf_context}, file::Ptr{FILE}, only_meta::Bool)::Bool
+end
+
+function gguf_write_to_file(ctx, fname, only_meta)
+    @ccall libllama.gguf_write_to_file(ctx::Ptr{gguf_context}, fname::Ptr{Cchar}, only_meta::Bool)::Bool
+end
+
+function gguf_get_meta_size(ctx)
+    @ccall libllama.gguf_get_meta_size(ctx::Ptr{gguf_context})::size_t
+end
+
+function gguf_get_meta_data(ctx, data)
+    @ccall libllama.gguf_get_meta_data(ctx::Ptr{gguf_context}, data::Ptr{Cvoid})::Cvoid
 end
 
 mutable struct llama_vocab end
@@ -3227,6 +3779,14 @@ end
     LLAMA_CONTEXT_TYPE_MTP = 1
 end
 
+@cenum llama_dflash_variant::Int32 begin
+    LLAMA_DFLASH_VARIANT_NONE = -1
+    LLAMA_DFLASH_VARIANT_DFLASH = 0
+    LLAMA_DFLASH_VARIANT_DFLASH2 = 1
+    LLAMA_DFLASH_VARIANT_DSPARK = 2
+    LLAMA_DFLASH_VARIANT_LILICORR = 3
+end
+
 struct llama_token_data
     id::llama_token
     logit::Cfloat
@@ -3392,12 +3952,12 @@ mutable struct llama_context_params
     yarn_beta_fast::Cfloat
     yarn_beta_slow::Cfloat
     yarn_orig_ctx::uint32_t
-    defrag_thold::Cfloat
     cb_eval::ggml_backend_sched_eval_callback
     cb_eval_user_data::Ptr{Cvoid}
     type_k::ggml_type
     type_v::ggml_type
     moe_cache_size::size_t
+    moe_cache_cpu_share::Cfloat
     abort_callback::ggml_abort_callback
     abort_callback_data::Ptr{Cvoid}
     embeddings::Bool
@@ -3439,6 +3999,15 @@ mutable struct llama_model_quantize_params
     tt_overrides::Ptr{llama_model_tensor_override}
     prune_layers::Ptr{int32_t}
     max_buf_size::size_t
+    activations::Ptr{llama_model_imatrix_data}
+    statistics::Ptr{llama_model_imatrix_data}
+    stats_schema::Ptr{Ptr{Cchar}}
+    target_bpw::Cfloat
+    target_size::int64_t
+    state_file::Ptr{Cchar}
+    target_exclude::Ptr{ggml_type}
+    abort_callback::ggml_abort_callback
+    abort_callback_data::Ptr{Cvoid}
     llama_model_quantize_params() = new()
 end
 
@@ -3503,11 +4072,7 @@ end
 const llama_model_set_tensor_data_t = Ptr{Cvoid}
 
 function llama_model_init_from_user(metadata, set_tensor_data, set_tensor_data_ud, params)
-    @ccall libllama.llama_model_init_from_user(metadata::Ptr{Cvoid}, set_tensor_data::llama_model_set_tensor_data_t, set_tensor_data_ud::Ptr{Cvoid}, params::llama_model_params)::Ptr{llama_model}
-end
-
-function llama_load_model_from_file(path_model, params)
-    @ccall libllama.llama_load_model_from_file(path_model::Ptr{Cchar}, params::llama_model_params)::Ptr{llama_model}
+    @ccall libllama.llama_model_init_from_user(metadata::Ptr{gguf_context}, set_tensor_data::llama_model_set_tensor_data_t, set_tensor_data_ud::Ptr{Cvoid}, params::llama_model_params)::Ptr{llama_model}
 end
 
 function llama_model_load_from_file(path_model, params)
@@ -3515,7 +4080,7 @@ function llama_model_load_from_file(path_model, params)
 end
 
 function llama_model_load_from_file_ptr(file, params)
-    @ccall libllama.llama_model_load_from_file_ptr(file::Ptr{Cint}, params::llama_model_params)::Ptr{llama_model}
+    @ccall libllama.llama_model_load_from_file_ptr(file::Ptr{FILE}, params::llama_model_params)::Ptr{llama_model}
 end
 
 function llama_model_load_from_splits(paths, n_paths, params)
@@ -3526,20 +4091,12 @@ function llama_model_save_to_file(model, path_model)
     @ccall libllama.llama_model_save_to_file(model::Ptr{llama_model}, path_model::Ptr{Cchar})::Cvoid
 end
 
-function llama_free_model(model)
-    @ccall libllama.llama_free_model(model::Ptr{llama_model})::Cvoid
-end
-
 function llama_model_free(model)
     @ccall libllama.llama_model_free(model::Ptr{llama_model})::Cvoid
 end
 
 function llama_init_from_model(model, params)
     @ccall libllama.llama_init_from_model(model::Ptr{llama_model}, params::llama_context_params)::Ptr{llama_context}
-end
-
-function llama_new_context_with_model(model, params)
-    @ccall libllama.llama_new_context_with_model(model::Ptr{llama_model}, params::llama_context_params)::Ptr{llama_context}
 end
 
 function llama_free(ctx)
@@ -3600,26 +4157,6 @@ end
 
 function llama_n_rs_seq(ctx)
     @ccall libllama.llama_n_rs_seq(ctx::Ptr{llama_context})::uint32_t
-end
-
-function llama_n_ctx_train(model)
-    @ccall libllama.llama_n_ctx_train(model::Ptr{llama_model})::int32_t
-end
-
-function llama_n_embd(model)
-    @ccall libllama.llama_n_embd(model::Ptr{llama_model})::int32_t
-end
-
-function llama_n_layer(model)
-    @ccall libllama.llama_n_layer(model::Ptr{llama_model})::int32_t
-end
-
-function llama_n_head(model)
-    @ccall libllama.llama_n_head(model::Ptr{llama_model})::int32_t
-end
-
-function llama_n_vocab(vocab)
-    @ccall libllama.llama_n_vocab(vocab::Ptr{llama_vocab})::int32_t
 end
 
 function llama_get_model(ctx)
@@ -3718,6 +4255,14 @@ function llama_model_meta_val_str_by_index(model, i, buf, buf_size)
     @ccall libllama.llama_model_meta_val_str_by_index(model::Ptr{llama_model}, i::int32_t, buf::Ptr{Cchar}, buf_size::size_t)::int32_t
 end
 
+function llama_model_meta_arr_n(model, key)
+    @ccall libllama.llama_model_meta_arr_n(model::Ptr{llama_model}, key::Ptr{Cchar})::int32_t
+end
+
+function llama_model_meta_arr_str(model, key, i)
+    @ccall libllama.llama_model_meta_arr_str(model::Ptr{llama_model}, key::Ptr{Cchar}, i::int32_t)::Ptr{Cchar}
+end
+
 function llama_model_desc(model, buf, buf_size)
     @ccall libllama.llama_model_desc(model::Ptr{llama_model}, buf::Ptr{Cchar}, buf_size::size_t)::int32_t
 end
@@ -3766,12 +4311,28 @@ function llama_model_quantize(fname_inp, fname_out, params)
     @ccall libllama.llama_model_quantize(fname_inp::Ptr{Cchar}, fname_out::Ptr{Cchar}, params::Ptr{llama_model_quantize_params})::uint32_t
 end
 
+function llama_model_dflash_variant(model)
+    @ccall libllama.llama_model_dflash_variant(model::Ptr{llama_model})::llama_dflash_variant
+end
+
+function llama_model_dflash_selector_top_k(model)
+    @ccall libllama.llama_model_dflash_selector_top_k(model::Ptr{llama_model})::int32_t
+end
+
+function llama_model_target_layer_ids(model)
+    @ccall libllama.llama_model_target_layer_ids(model::Ptr{llama_model})::Ptr{int32_t}
+end
+
+function llama_model_target_layer_ids_n(model)
+    @ccall libllama.llama_model_target_layer_ids_n(model::Ptr{llama_model})::uint32_t
+end
+
 function llama_adapter_lora_init(model, path_lora)
     @ccall libllama.llama_adapter_lora_init(model::Ptr{llama_model}, path_lora::Ptr{Cchar})::Ptr{llama_adapter_lora}
 end
 
 function llama_adapter_lora_init_from_file_ptr(model, file)
-    @ccall libllama.llama_adapter_lora_init_from_file_ptr(model::Ptr{llama_model}, file::Ptr{Cint})::Ptr{llama_adapter_lora}
+    @ccall libllama.llama_adapter_lora_init_from_file_ptr(model::Ptr{llama_model}, file::Ptr{FILE})::Ptr{llama_adapter_lora}
 end
 
 function llama_adapter_meta_val_str(adapter, key, buf, buf_size)
@@ -3850,40 +4411,20 @@ function llama_state_get_size(ctx)
     @ccall libllama.llama_state_get_size(ctx::Ptr{llama_context})::size_t
 end
 
-function llama_get_state_size(ctx)
-    @ccall libllama.llama_get_state_size(ctx::Ptr{llama_context})::size_t
-end
-
 function llama_state_get_data(ctx, dst, size)
     @ccall libllama.llama_state_get_data(ctx::Ptr{llama_context}, dst::Ptr{uint8_t}, size::size_t)::size_t
-end
-
-function llama_copy_state_data(ctx, dst)
-    @ccall libllama.llama_copy_state_data(ctx::Ptr{llama_context}, dst::Ptr{uint8_t})::size_t
 end
 
 function llama_state_set_data(ctx, src, size)
     @ccall libllama.llama_state_set_data(ctx::Ptr{llama_context}, src::Ptr{uint8_t}, size::size_t)::size_t
 end
 
-function llama_set_state_data(ctx, src)
-    @ccall libllama.llama_set_state_data(ctx::Ptr{llama_context}, src::Ptr{uint8_t})::size_t
-end
-
 function llama_state_load_file(ctx, path_session, tokens_out, n_token_capacity, n_token_count_out)
     @ccall libllama.llama_state_load_file(ctx::Ptr{llama_context}, path_session::Ptr{Cchar}, tokens_out::Ptr{llama_token}, n_token_capacity::size_t, n_token_count_out::Ptr{size_t})::Bool
 end
 
-function llama_load_session_file(ctx, path_session, tokens_out, n_token_capacity, n_token_count_out)
-    @ccall libllama.llama_load_session_file(ctx::Ptr{llama_context}, path_session::Ptr{Cchar}, tokens_out::Ptr{llama_token}, n_token_capacity::size_t, n_token_count_out::Ptr{size_t})::Bool
-end
-
 function llama_state_save_file(ctx, path_session, tokens, n_token_count)
     @ccall libllama.llama_state_save_file(ctx::Ptr{llama_context}, path_session::Ptr{Cchar}, tokens::Ptr{llama_token}, n_token_count::size_t)::Bool
-end
-
-function llama_save_session_file(ctx, path_session, tokens, n_token_count)
-    @ccall libllama.llama_save_session_file(ctx::Ptr{llama_context}, path_session::Ptr{Cchar}, tokens::Ptr{llama_token}, n_token_count::size_t)::Bool
 end
 
 function llama_state_seq_get_size(ctx, seq_id)
@@ -3985,6 +4526,14 @@ function llama_batch_ext_set_embd_state(batch, idx, embd)
     @ccall libllama.llama_batch_ext_set_embd_state(batch::Ptr{llama_batch_ext}, idx::int32_t, embd::llama_embd)::Bool
 end
 
+function llama_batch_ext_add_embd_row(batch, seq_id, row)
+    @ccall libllama.llama_batch_ext_add_embd_row(batch::Ptr{llama_batch_ext}, seq_id::llama_seq_id, row::int32_t)::int32_t
+end
+
+function llama_batch_ext_set_embd_state_row(batch, idx, row)
+    @ccall libllama.llama_batch_ext_set_embd_state_row(batch::Ptr{llama_batch_ext}, idx::int32_t, row::int32_t)::Bool
+end
+
 function llama_batch_ext_set_output_embd(batch, idx, value)
     @ccall libllama.llama_batch_ext_set_output_embd(batch::Ptr{llama_batch_ext}, idx::int32_t, value::Bool)::Bool
 end
@@ -4025,10 +4574,6 @@ function llama_get_causal_attn(ctx)
     @ccall libllama.llama_get_causal_attn(ctx::Ptr{llama_context})::Bool
 end
 
-function llama_set_warmup(ctx, warmup)
-    @ccall libllama.llama_set_warmup(ctx::Ptr{llama_context}, warmup::Bool)::Cvoid
-end
-
 function llama_set_abort_callback(ctx, abort_callback, abort_callback_data)
     @ccall libllama.llama_set_abort_callback(ctx::Ptr{llama_context}, abort_callback::ggml_abort_callback, abort_callback_data::Ptr{Cvoid})::Cvoid
 end
@@ -4055,6 +4600,58 @@ end
 
 function llama_get_embeddings_seq(ctx, seq_id)
     @ccall libllama.llama_get_embeddings_seq(ctx::Ptr{llama_context}, seq_id::llama_seq_id)::Ptr{Cfloat}
+end
+
+function llama_set_embeddings_nextn(ctx, value, masked)
+    @ccall libllama.llama_set_embeddings_nextn(ctx::Ptr{llama_context}, value::Bool, masked::Bool)::Cvoid
+end
+
+function llama_set_nextn_layer_offset(ctx, offset)
+    @ccall libllama.llama_set_nextn_layer_offset(ctx::Ptr{llama_context}, offset::int32_t)::Cvoid
+end
+
+function llama_get_embeddings_nextn(ctx)
+    @ccall libllama.llama_get_embeddings_nextn(ctx::Ptr{llama_context})::Ptr{Cfloat}
+end
+
+function llama_get_embeddings_nextn_ith(ctx, i)
+    @ccall libllama.llama_get_embeddings_nextn_ith(ctx::Ptr{llama_context}, i::int32_t)::Ptr{Cfloat}
+end
+
+function llama_set_embeddings_layer_inp(ctx, lid, value)
+    @ccall libllama.llama_set_embeddings_layer_inp(ctx::Ptr{llama_context}, lid::uint32_t, value::Bool)::Cvoid
+end
+
+function llama_get_embeddings_layer_inp(ctx, lid)
+    @ccall libllama.llama_get_embeddings_layer_inp(ctx::Ptr{llama_context}, lid::uint32_t)::Ptr{Cfloat}
+end
+
+function llama_set_embeddings_layer_inp_dev(ctx, value)
+    @ccall libllama.llama_set_embeddings_layer_inp_dev(ctx::Ptr{llama_context}, value::Bool)::Cvoid
+end
+
+function llama_supports_embd_row(ctx)
+    @ccall libllama.llama_supports_embd_row(ctx::Ptr{llama_context})::Bool
+end
+
+function llama_set_embeddings_nextn_dev(ctx, value)
+    @ccall libllama.llama_set_embeddings_nextn_dev(ctx::Ptr{llama_context}, value::Bool)::Bool
+end
+
+function llama_get_embeddings_nextn_rows(ctx, row0, n_rows, out)
+    @ccall libllama.llama_get_embeddings_nextn_rows(ctx::Ptr{llama_context}, row0::int64_t, n_rows::int64_t, out::Ptr{Cfloat})::Bool
+end
+
+function llama_set_embeddings_nextn_rows(ctx, row0, n_rows, data)
+    @ccall libllama.llama_set_embeddings_nextn_rows(ctx::Ptr{llama_context}, row0::int64_t, n_rows::int64_t, data::Ptr{Cfloat})::Bool
+end
+
+function llama_set_ctx_state_src(ctx, ctx_src)
+    @ccall libllama.llama_set_ctx_state_src(ctx::Ptr{llama_context}, ctx_src::Ptr{llama_context})::Bool
+end
+
+function llama_get_ctx_other(ctx)
+    @ccall libllama.llama_get_ctx_other(ctx::Ptr{llama_context})::Ptr{llama_context}
 end
 
 function llama_get_sampled_token_ith(ctx, i)
@@ -4171,90 +4768,6 @@ end
 
 function llama_vocab_fim_sep(vocab)
     @ccall libllama.llama_vocab_fim_sep(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_get_text(vocab, token)
-    @ccall libllama.llama_token_get_text(vocab::Ptr{llama_vocab}, token::llama_token)::Ptr{Cchar}
-end
-
-function llama_token_get_score(vocab, token)
-    @ccall libllama.llama_token_get_score(vocab::Ptr{llama_vocab}, token::llama_token)::Cfloat
-end
-
-function llama_token_get_attr(vocab, token)
-    @ccall libllama.llama_token_get_attr(vocab::Ptr{llama_vocab}, token::llama_token)::llama_token_attr
-end
-
-function llama_token_is_eog(vocab, token)
-    @ccall libllama.llama_token_is_eog(vocab::Ptr{llama_vocab}, token::llama_token)::Bool
-end
-
-function llama_token_is_control(vocab, token)
-    @ccall libllama.llama_token_is_control(vocab::Ptr{llama_vocab}, token::llama_token)::Bool
-end
-
-function llama_token_bos(vocab)
-    @ccall libllama.llama_token_bos(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_eos(vocab)
-    @ccall libllama.llama_token_eos(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_eot(vocab)
-    @ccall libllama.llama_token_eot(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_cls(vocab)
-    @ccall libllama.llama_token_cls(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_sep(vocab)
-    @ccall libllama.llama_token_sep(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_nl(vocab)
-    @ccall libllama.llama_token_nl(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_pad(vocab)
-    @ccall libllama.llama_token_pad(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_add_bos_token(vocab)
-    @ccall libllama.llama_add_bos_token(vocab::Ptr{llama_vocab})::Bool
-end
-
-function llama_add_eos_token(vocab)
-    @ccall libllama.llama_add_eos_token(vocab::Ptr{llama_vocab})::Bool
-end
-
-function llama_token_fim_pre(vocab)
-    @ccall libllama.llama_token_fim_pre(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_fim_suf(vocab)
-    @ccall libllama.llama_token_fim_suf(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_fim_mid(vocab)
-    @ccall libllama.llama_token_fim_mid(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_fim_pad(vocab)
-    @ccall libllama.llama_token_fim_pad(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_fim_rep(vocab)
-    @ccall libllama.llama_token_fim_rep(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_token_fim_sep(vocab)
-    @ccall libllama.llama_token_fim_sep(vocab::Ptr{llama_vocab})::llama_token
-end
-
-function llama_vocab_cls(vocab)
-    @ccall libllama.llama_vocab_cls(vocab::Ptr{llama_vocab})::llama_token
 end
 
 function llama_tokenize(vocab, text, text_len, tokens, n_tokens_max, add_special, parse_special)
@@ -4393,10 +4906,6 @@ function llama_sampler_init_grammar(vocab, grammar_str, grammar_root)
     @ccall libllama.llama_sampler_init_grammar(vocab::Ptr{llama_vocab}, grammar_str::Ptr{Cchar}, grammar_root::Ptr{Cchar})::Ptr{llama_sampler}
 end
 
-function llama_sampler_init_grammar_lazy(vocab, grammar_str, grammar_root, trigger_words, num_trigger_words, trigger_tokens, num_trigger_tokens)
-    @ccall libllama.llama_sampler_init_grammar_lazy(vocab::Ptr{llama_vocab}, grammar_str::Ptr{Cchar}, grammar_root::Ptr{Cchar}, trigger_words::Ptr{Ptr{Cchar}}, num_trigger_words::size_t, trigger_tokens::Ptr{llama_token}, num_trigger_tokens::size_t)::Ptr{llama_sampler}
-end
-
 function llama_sampler_init_grammar_lazy_patterns(vocab, grammar_str, grammar_root, trigger_patterns, num_trigger_patterns, trigger_tokens, num_trigger_tokens)
     @ccall libllama.llama_sampler_init_grammar_lazy_patterns(vocab::Ptr{llama_vocab}, grammar_str::Ptr{Cchar}, grammar_root::Ptr{Cchar}, trigger_patterns::Ptr{Ptr{Cchar}}, num_trigger_patterns::size_t, trigger_tokens::Ptr{llama_token}, num_trigger_tokens::size_t)::Ptr{llama_sampler}
 end
@@ -4503,9 +5012,9 @@ mutable struct llama_opt_params
     n_ctx_train::uint32_t
     param_filter::llama_opt_param_filter
     param_filter_ud::Ptr{Cvoid}
-    get_opt_pars::Cint
+    get_opt_pars::ggml_opt_get_optimizer_params
     get_opt_pars_ud::Ptr{Cvoid}
-    optimizer_type::Cvoid
+    optimizer_type::ggml_opt_optimizer_type
     llama_opt_params() = new()
 end
 
@@ -4514,7 +5023,7 @@ function llama_opt_init(lctx, model, lopt_params)
 end
 
 function llama_opt_epoch(lctx, dataset, result_train, result_eval, idata_split, callback_train, callback_eval)
-    @ccall libllama.llama_opt_epoch(lctx::Ptr{llama_context}, dataset::Cint, result_train::Cint, result_eval::Cint, idata_split::int64_t, callback_train::Cint, callback_eval::Cint)::Cvoid
+    @ccall libllama.llama_opt_epoch(lctx::Ptr{llama_context}, dataset::ggml_opt_dataset_t, result_train::ggml_opt_result_t, result_eval::ggml_opt_result_t, idata_split::int64_t, callback_train::ggml_opt_epoch_callback, callback_eval::ggml_opt_epoch_callback)::Cvoid
 end
 
 const bool = Cuchar
@@ -4576,6 +5085,8 @@ const GGML_MROPE_SECTIONS = 4
 const GGML_NORETURN = Union{}
 
 const GGML_N_TASKS_MAX = -1
+
+const GGML_INTERNAL_OP_PARAMS = 8
 
 const GGML_RESTRICT = restrict
 
