@@ -850,17 +850,43 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
     prompt_tokens = tokenize(ctx.model, prompt;
                              add_special = add_special,
                              parse_special = parse_special)
-    n_batch = Int32(min(length(prompt_tokens), ctx.n_batch))
 
-    for i in 1:n_batch:length(prompt_tokens)
-        n_tokens = Int32(min(n_batch, length(prompt_tokens) - i + 1))
-        batch_tokens = prompt_tokens[i:(i + n_tokens - 1)]
-        batch = LibLlama.llama_batch_get_one(batch_tokens, n_tokens)
-
-        result = LibLlama.llama_decode(ctx.ptr, batch)
-        if result != 0
-            error("llama_decode failed with code $result")
+    function prefill_from!(first_index::Int)
+        n_batch = Int32(min(length(prompt_tokens) - first_index + 1, ctx.n_batch))
+        for i in first_index:n_batch:length(prompt_tokens)
+            n_tokens = Int32(min(n_batch, length(prompt_tokens) - i + 1))
+            if first_index == 1
+                # Legacy fast path: absolute positions 0.., sequence 0.
+                batch_tokens = prompt_tokens[i:(i + n_tokens - 1)]
+                batch = LibLlama.llama_batch_get_one(batch_tokens, n_tokens)
+                result = LibLlama.llama_decode(ctx.ptr, batch)
+            else
+                # Cached prefix occupies positions 0..(n_past-1). Decode ONLY the
+                # delta at its true absolute positions (M-RoPE safe — no rebase).
+                batch = Batch(Int(n_tokens), 0, 1)
+                for j in 0:(n_tokens - 1)
+                    batch_add!(batch, prompt_tokens[i + j], (i - 1) + j, [seq_id],
+                               j == n_tokens - 1)
+                end
+                result = LibLlama.llama_decode(ctx.ptr, batch.data)
+            end
+            result != 0 && error("llama_decode failed with code $result")
         end
+        return nothing
+    end
+
+    if n_past > 0 && n_past < length(prompt_tokens)
+        try
+            prefill_from!(n_past + 1)
+        catch err
+            # A stale/incompatible prefix must never break generation: drop KV
+            # and re-prefill the whole prompt from position 0.
+            @debug "prefix prefill failed; falling back to full prefill" exception = err
+            memory_clear!(ctx)
+            prefill_from!(1)
+        end
+    else
+        prefill_from!(1)
     end
     on_prefilled === nothing || on_prefilled(seq_id)
 
