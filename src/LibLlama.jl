@@ -114,12 +114,7 @@ if !isempty(libggml) && !isfile(libggml)
 end
 
 
-# Forward declarations for opaque pointer types
-const llama_model = Cvoid
-const llama_context = Cvoid
-const llama_vocab = Cvoid
-const llama_sampler = Cvoid
-const llama_kv_cache = Cvoid
+# Opaque pointer types are declared below, next to their C API bindings.
 
 # C standard library types
 const FILE = Cvoid
