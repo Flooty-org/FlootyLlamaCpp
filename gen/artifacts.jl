@@ -1,7 +1,7 @@
 using Downloads
 using Tar, SHA, Inflate
 
-const LLAMA_VERSION = "b12015"
+const LLAMA_VERSION = "b12970"
 const BASE_URL = "https://github.com/ggml-org/llama.cpp/releases/download/$(LLAMA_VERSION)"
 
 const KERNELS = ["linux", "macos", "windows"]

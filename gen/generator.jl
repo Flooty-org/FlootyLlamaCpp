@@ -9,9 +9,10 @@ using Clang.Generators
 using Clang_jll
 using Pkg.Artifacts
 
-const LLAMA_VERSION = "b12015"
+const LLAMA_VERSION = "b12970"   # llama.cpp 1.1.0-dev, commit 2d4f84836 (build 12970)
 const LLAMA_REPO = "ggml-org/llama.cpp"
 const GGML_REPO = "ggml-org/ggml"
+const GGML_VERSION = "v1.1.1"    # ggml version shipped with llama.cpp b12970
 const GEN_DIR = @__DIR__
 const ROOT_DIR = dirname(GEN_DIR)
 const SRC_DIR = joinpath(ROOT_DIR, "src")
@@ -40,7 +41,7 @@ function download_headers()
     # Download ggml headers from ggml repo
     ggml_headers = ["ggml.h", "ggml-backend.h", "ggml-cpu.h", "ggml-alloc.h"]
     for header in ggml_headers
-        url = "https://raw.githubusercontent.com/$(GGML_REPO)/master/include/$(header)"
+        url = "https://raw.githubusercontent.com/$(GGML_REPO)/$(GGML_VERSION)/include/$(header)"
         output_path = joinpath(INCLUDE_DIR, header)
 
         if !isfile(output_path)
@@ -158,6 +159,7 @@ function generate_bindings()
     args = String[]
 
     # Add include directories - local headers first to override system
+    push!(args, "-I$(joinpath(GEN_DIR, "compat"))")
     push!(args, "-I$(include_dir)")
     # Clang/resource and platform SDK includes are still needed for stdbool.h etc.
     append!(args, get_system_include_paths())
