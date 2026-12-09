@@ -856,20 +856,20 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         n_batch = Int32(min(length(prompt_tokens) - first_index + 1, ctx.n_batch))
         for i in first_index:n_batch:length(prompt_tokens)
             n_tokens = Int32(min(n_batch, length(prompt_tokens) - i + 1))
-            if first_index == 1
-                # Legacy fast path: absolute positions 0.., sequence 0.
+            if seq_id == 0 && first_index == 1
+                # Proven fast path for the shared logical slot.
                 batch_tokens = prompt_tokens[i:(i + n_tokens - 1)]
                 batch = LibLlama.llama_batch_get_one(batch_tokens, n_tokens)
                 result = LibLlama.llama_decode(ctx.ptr, batch)
             else
-                # Cached prefix occupies positions 0..(n_past-1). Decode ONLY the
-                # delta at its true absolute positions (M-RoPE safe — no rebase).
+                # Isolated slots must tag every token with their own sequence.
+                # Positions stay absolute (M-RoPE safe).
                 batch = Batch(Int(n_tokens), 0, 1)
                 for j in 0:(n_tokens - 1)
                     batch_add!(batch, prompt_tokens[i + j], (i - 1) + j, [seq_id],
                                j == n_tokens - 1)
                 end
-                result = LibLlama.llama_decode(ctx.ptr, batch.data)
+                result = GC.@preserve batch LibLlama.llama_decode(ctx.ptr, batch.data)
             end
             result != 0 && error("llama_decode failed with code $result")
         end
@@ -1062,8 +1062,15 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
             end
         end
 
-        batch = LibLlama.llama_batch_get_one([new_token_id], Int32(1))
-        result = LibLlama.llama_decode(ctx.ptr, batch)
+        if seq_id == 0
+            batch = LibLlama.llama_batch_get_one([new_token_id], Int32(1))
+            result = LibLlama.llama_decode(ctx.ptr, batch)
+        else
+            decode_batch = Batch(1, 0, 1)
+            batch_add!(decode_batch, new_token_id, length(prompt_tokens) + i - 1,
+                       [seq_id], true)
+            result = GC.@preserve decode_batch LibLlama.llama_decode(ctx.ptr, decode_batch.data)
+        end
         if result != 0
             break
         end
