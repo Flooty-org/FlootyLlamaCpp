@@ -1085,6 +1085,16 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                 think_state = transition
             else
                 visible = get(special_visible, new_token_id, nothing)
+                if visible === nothing && isempty(token_to_piece_bytes(ctx.model, new_token_id))
+                    # Some markup is split across special tokens whose text is
+                    # invisible in the plain decoding (e.g. `<param`, `eter`).
+                    piece = token_to_piece(ctx.model, new_token_id; special = true)
+                    if !isempty(piece) &&
+                       (occursin("param", piece) || occursin("function", piece) ||
+                        occursin("tool_call", piece))
+                        visible = piece
+                    end
+                end
                 if visible !== nothing
                     if visible in tool_markup_open && !in_tool
                         in_tool = true
