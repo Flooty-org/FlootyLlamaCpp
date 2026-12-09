@@ -514,6 +514,7 @@ llama_batch_get_one uses sequence 0. Copy its C batch but retag every token to
 function batch_get_one_seq(tokens::Vector{Int32}, seq_id::Integer)
     batch = LibLlama.llama_batch_get_one(tokens, Int32(length(tokens)))
     seq_id == 0 && return batch
+    batch.seq_id == C_NULL && return batch
     for i in 0:(length(tokens) - 1)
         slot_ptr = batch.seq_id + i
         seq_ptr = unsafe_load(slot_ptr)
