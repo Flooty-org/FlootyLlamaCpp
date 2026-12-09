@@ -891,7 +891,10 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         return nothing
     end
 
-    if n_past > 0 && n_past < length(prompt_tokens)
+    if n_past == length(prompt_tokens)
+        # Exact prompt already in KV (e.g. resume after cancellation): nothing
+        # to prefill, generation continues at the next absolute position.
+    elseif n_past > 0 && n_past < length(prompt_tokens)
         try
             prefill_from!(n_past + 1)
         catch err
