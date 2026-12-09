@@ -940,6 +940,18 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
     tool_open_id = token_id(TOOL_CALL_OPEN)
     tool_close_id = token_id(TOOL_CALL_CLOSE)
 
+    # Some models (MiniCPM) wrap tool payloads in `<function .../>` markup
+    # whose tag tokens decode to empty pieces. Make those structural tokens
+    # visible so protocol layers receive the complete raw block.
+    special_visible = Dict{Int32,String}()
+    for text in ("<function", "</function>", "<parameter", "</parameter>",
+                 "<tool_call", "</tool_call>")
+        ids = tokenize(ctx.model, text; add_special=false, parse_special=true)
+        length(ids) == 1 && (special_visible[ids[1]] = text)
+    end
+    tool_markup_open = Set(("<function", "<tool_call"))
+    tool_markup_close = Set(("</function>", "</tool_call>"))
+
     in_tool = false
     tool_buf = IOBuffer()
 
@@ -1072,8 +1084,30 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                 end
                 think_state = transition
             else
-                should_continue = push_token_bytes(token_to_piece_bytes(ctx.model, new_token_id))
-                should_continue || break
+                visible = get(special_visible, new_token_id, nothing)
+                if visible !== nothing
+                    if visible in tool_markup_open && !in_tool
+                        in_tool = true
+                        tool_buf = IOBuffer()
+                    end
+                    if in_tool
+                        print(tool_buf, visible)
+                        if visible in tool_markup_close
+                            in_tool = false
+                            block = String(take!(tool_buf))
+                            if on_tool_call !== nothing
+                                on_tool_call(block)
+                            else
+                                emit_content(TOOL_CALL_OPEN * block * TOOL_CALL_CLOSE)
+                            end
+                        end
+                    else
+                        route_piece(visible) || break
+                    end
+                else
+                    should_continue = push_token_bytes(token_to_piece_bytes(ctx.model, new_token_id))
+                    should_continue || break
+                end
             end
         end
 
