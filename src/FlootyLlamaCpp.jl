@@ -506,6 +506,24 @@ function batch_get_one(tokens::Vector{Int32}, logits_on_last::Bool=true)
 end
 
 """
+    batch_get_one_seq(tokens, seq_id)
+
+llama_batch_get_one uses sequence 0. Copy its C batch but retag every token to
+`seq_id` so isolated clients sharing a context do not write into each other's KV.
+"""
+function batch_get_one_seq(tokens::Vector{Int32}, seq_id::Integer)
+    batch = LibLlama.llama_batch_get_one(tokens, Int32(length(tokens)))
+    seq_id == 0 && return batch
+    for i in 0:(length(tokens) - 1)
+        slot_ptr = batch.seq_id + i
+        seq_ptr = unsafe_load(slot_ptr)
+        seq_ptr == C_NULL && continue
+        unsafe_store!(seq_ptr, Int32(seq_id), 1)
+    end
+    return batch
+end
+
+"""
     decode(ctx::LLamaContext, batch::Batch)
 
 Decode a batch of tokens. Returns nothing on success, throws on error.
@@ -864,12 +882,8 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
             else
                 # Isolated slots must tag every token with their own sequence.
                 # Positions stay absolute (M-RoPE safe).
-                batch = Batch(Int(n_tokens), 0, 1)
-                for j in 0:(n_tokens - 1)
-                    batch_add!(batch, prompt_tokens[i + j], (i - 1) + j, [seq_id],
-                               j == n_tokens - 1)
-                end
-                result = GC.@preserve batch LibLlama.llama_decode(ctx.ptr, batch.data)
+                batch = batch_get_one_seq(prompt_tokens[i:(i + n_tokens - 1)], seq_id)
+                result = LibLlama.llama_decode(ctx.ptr, batch)
             end
             result != 0 && error("llama_decode failed with code $result")
         end
@@ -1066,10 +1080,8 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
             batch = LibLlama.llama_batch_get_one([new_token_id], Int32(1))
             result = LibLlama.llama_decode(ctx.ptr, batch)
         else
-            decode_batch = Batch(1, 0, 1)
-            batch_add!(decode_batch, new_token_id, length(prompt_tokens) + i - 1,
-                       [seq_id], true)
-            result = GC.@preserve decode_batch LibLlama.llama_decode(ctx.ptr, decode_batch.data)
+            batch = batch_get_one_seq(Int32[new_token_id], seq_id)
+            result = LibLlama.llama_decode(ctx.ptr, batch)
         end
         if result != 0
             break
