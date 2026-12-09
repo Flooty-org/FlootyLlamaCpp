@@ -837,7 +837,8 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
     ctx.ptr != C_NULL || error("Context has been freed")
 
     # Delegate output parsing to llama.cpp when the shim is available.
-    use_shim = _shim_available()
+    # Prompt rendering uses the shim; output parsing stays here on raw channel markers.
+    use_shim = false
     shim_h = use_shim ? _shim_open(Ptr{Cvoid}(ctx.model.ptr), chat_records) : Ptr{Cvoid}(0)
     use_shim = use_shim && shim_h != C_NULL
 
