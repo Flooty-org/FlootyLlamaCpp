@@ -1054,12 +1054,41 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         return route_piece(text)
     end
 
+    # Some reasoning models emit EOG while still inside their thinking channel.
+    # Force one or two explicit `</think>` transitions so the final answer is
+    # not silently dropped.
+    forced_closes = 0
+    extra_pos = 0
+
+    function force_thinking_close!(base_pos::Int)
+        isempty(think_buf) || emit_thinking(think_buf)
+        think_buf = ""
+        think_state = :content
+        close_tokens = tokenize(ctx.model, REASONING_CLOSE;
+                                add_special = false, parse_special = true)
+        isempty(close_tokens) && return nothing
+        batch = Batch(length(close_tokens), 0, 1)
+        for (j, t) in enumerate(close_tokens)
+            batch_add!(batch, t, base_pos + j - 1, [seq_id], j == length(close_tokens))
+            token_sink === nothing || push!(token_sink, t)
+        end
+        result = GC.@preserve batch LibLlama.llama_decode(ctx.ptr, batch.data)
+        result == 0 || error("llama_decode failed while closing thinking")
+        return length(close_tokens)
+    end
+
     for i in 1:n_predict
         new_token_id = LibLlama.llama_sampler_sample(sampler.ptr, ctx.ptr, Int32(-1))
 
-        if new_token_id == LibLlama.LLAMA_TOKEN_NULL ||
-           LibLlama.llama_vocab_is_eog(vocab, new_token_id) ||
-           new_token_id in stop_tokens
+        if new_token_id == LibLlama.LLAMA_TOKEN_NULL || new_token_id in stop_tokens
+            break
+        elseif LibLlama.llama_vocab_is_eog(vocab, new_token_id)
+            if think_state === :thinking && forced_closes < 2
+                n = something(force_thinking_close!(length(prompt_tokens) + i - 1 + extra_pos), 0)
+                extra_pos += n
+                forced_closes += 1
+                continue
+            end
             break
         end
         token_sink === nothing || push!(token_sink, new_token_id)
@@ -1124,13 +1153,10 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
             end
         end
 
-        if seq_id == 0
-            batch = LibLlama.llama_batch_get_one([new_token_id], Int32(1))
-            result = LibLlama.llama_decode(ctx.ptr, batch)
-        else
-            batch = batch_get_one_seq(Int32[new_token_id], seq_id)
-            result = LibLlama.llama_decode(ctx.ptr, batch)
-        end
+        batch = Batch(1, 0, 1)
+        batch_add!(batch, new_token_id, length(prompt_tokens) + i - 1 + extra_pos,
+                   [seq_id], true)
+        result = GC.@preserve batch LibLlama.llama_decode(ctx.ptr, batch.data)
         if result != 0
             break
         end
