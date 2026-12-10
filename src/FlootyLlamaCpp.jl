@@ -1318,28 +1318,40 @@ end
 
 Apply the model's chat template to a conversation.
 """
-function _shim_render(model_ptr::Ptr{Cvoid}, messages; add_generation_prompt::Bool = true)
+function _shim_render(model_ptr::Ptr{Cvoid}, messages; add_generation_prompt::Bool = true,
+                      enable_thinking::Bool = true)
     lib = _shim_lib()
     lib === nothing && return nothing
     buf = IOBuffer()
     for m in messages
         print(buf, m.role, '\x1f', m.content, '\x1e')
     end
-    ptr = ccall(Libdl.dlsym(lib, :flooty_chat_render), Ptr{UInt8},
-                (Ptr{Cvoid}, Cstring, Cint), model_ptr, String(take!(buf)),
-                Cint(add_generation_prompt ? 1 : 0))
+    payload = String(take!(buf))
+    sym = Libdl.dlsym(lib, :flooty_chat_render2; throw_error = false)
+    ptr = if sym !== nothing
+        ccall(sym, Ptr{UInt8}, (Ptr{Cvoid}, Cstring, Cint, Cint), model_ptr, payload,
+              Cint(add_generation_prompt ? 1 : 0), Cint(enable_thinking ? 1 : 0))
+    elseif enable_thinking
+        ccall(Libdl.dlsym(lib, :flooty_chat_render), Ptr{UInt8},
+              (Ptr{Cvoid}, Cstring, Cint), model_ptr, payload,
+              Cint(add_generation_prompt ? 1 : 0))
+    else
+        C_NULL
+    end
     ptr == C_NULL && return nothing
     return _shim_take(ptr)
 end
 
 function apply_chat_template(model::LLamaModel, messages::Vector{ChatMessage};
-                             add_generation_prompt::Bool=true)
+                             add_generation_prompt::Bool=true,
+                             enable_thinking::Bool=true)
     model.ptr != C_NULL || error("Model has been freed")
 
     # Prefer llama.cpp's real template engine (jinja + autoparser) via the shim;
     # fall back to the built-in template list when the shim is unavailable.
     rendered = _shim_render(Ptr{Cvoid}(model.ptr), messages;
-                            add_generation_prompt = add_generation_prompt)
+                            add_generation_prompt = add_generation_prompt,
+                            enable_thinking = enable_thinking)
     rendered === nothing || return rendered
 
     chat_ptrs = LibLlama.llama_chat_message[]

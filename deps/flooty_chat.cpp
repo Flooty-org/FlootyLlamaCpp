@@ -46,17 +46,21 @@ static void parse_records(const char * msgs, common_chat_templates_inputs & in) 
     }
 }
 
-char * flooty_chat_render(const void * model, const char * msgs, int add_generation_prompt) {
+char * flooty_chat_render2(const void * model, const char * msgs, int add_generation_prompt, int enable_thinking) {
     try {
         auto tmpls = common_chat_templates_init((const llama_model *) model, "", "", "");
         common_chat_templates_inputs in;
         in.use_jinja = true; in.add_generation_prompt = add_generation_prompt != 0;
-        in.enable_thinking = true; in.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
+        in.enable_thinking = enable_thinking != 0; in.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
         parse_records(msgs, in);
         auto params = common_chat_templates_apply(tmpls.get(), in);
         return dup_cstr(params.prompt.str());
     } catch (const std::exception & e) { std::fprintf(stderr, "[flooty_chat] render: %s\n", e.what()); return nullptr; }
     catch (...) { return nullptr; }
+}
+
+extern "C" char * flooty_chat_render(const void * model, const char * msgs, int add_generation_prompt) {
+    return flooty_chat_render2(model, msgs, add_generation_prompt, 1);
 }
 
 void * flooty_chat_open(const void * model, int reasoning_format, int use_jinja, const char * msgs) {
