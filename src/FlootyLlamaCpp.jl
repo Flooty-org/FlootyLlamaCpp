@@ -850,6 +850,7 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                   restore_state::Union{Nothing,Vector{UInt8}}=nothing,
                   on_prefilled::Union{Nothing,Function}=nothing,
                   token_sink::Union{Nothing,Vector{Int32}}=nothing,
+                  finish_ref::Union{Nothing,Ref{String}}=nothing,
                   stop_tokens::Vector{Int32}=Int32[],
                   add_special::Bool=true,
                   parse_special::Bool=false)
@@ -1077,7 +1078,11 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         return length(close_tokens)
     end
 
-    for i in 1:n_predict
+    limit = n_predict
+    i = 0
+    extended = false
+    while i < limit
+        i += 1
         new_token_id = LibLlama.llama_sampler_sample(sampler.ptr, ctx.ptr, Int32(-1))
 
         if new_token_id == LibLlama.LLAMA_TOKEN_NULL || new_token_id in stop_tokens
@@ -1160,7 +1165,18 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         if result != 0
             break
         end
+
+        # Graceful exhaustion: if the budget runs out mid-thinking, close the
+        # think block explicitly and grant a bounded bonus so an answer can
+        # still be produced instead of an abrupt reasoning-only truncation.
+        if i >= limit && think_state === :thinking && !extended
+            extended = true
+            n = something(force_thinking_close!(length(prompt_tokens) + i + extra_pos), 0)
+            extra_pos += n
+            limit += min(n_predict, 16384)
+        end
     end
+    finish_ref === nothing || (finish_ref[] = i >= limit ? "length" : "stop")
 
     if !isempty(utf8_pending)
         text = String(copy(utf8_pending))
