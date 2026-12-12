@@ -58,15 +58,14 @@ After running `prepare_artifacts.jl`, you'll have:
 
 ```
 FlootyLlamaCpp/
-├── gen/
-│   ├── llama_cpp.b12970.aarch64-linux.tar.gz   # locally built from commit 2d4f84836
-│   └── llama_cpp.bXXXXX.<arch>-<os>.tar.gz      # release binaries for other platforms
+├── artifacts/
+│   ├── llama-b7988-win-x64.tar.gz
+│   ├── llama-b7988-win-cuda13.1-x64.tar.gz
+│   ├── llama-b7988-linux-x64.tar.gz
+│   ├── llama-b7988-macos-arm64.tar.gz
+│   └── llama-b7988-macos-x64.tar.gz
 └── Artifacts.toml  # Updated with local file:// URLs
 ```
-
-The aarch64-linux artifact is built from llama.cpp `b12970`
-(commit `2d4f84836`, version 1.1.0-dev) and contains `lib/libllama.so`,
-the ggml backend libraries, `include/llama.h` and `bin/llama-server`.
 
 Each tar.gz contains:
 - `bin/` - Executables (llama-cli, llama-server, etc.)
@@ -130,8 +129,8 @@ You can then compare/update `LibLlama.jl` with the generated bindings.
 
 - `init_backend()` - Initialize and load the llama library
 - `free_backend()` - Free resources
-- `load_model(path; n_gpu_layers=0, ple=..., tensor_overrides=...)` - Load a GGUF model. `ple`/`shards` are the in-process equivalents of llama-server's `--ple`/`--shard` and use `llama_model_load_from_splits`; `tensor_overrides` accepts `pattern => "CPU"` pairs (`-ot`).
-- `create_context(model; n_ctx=4096, n_parallel=1, type_k=nothing, type_v=nothing, flash_attn=nothing)` - Create inference context (`-np`, `-ctk`, `-ctv`, `-fa`)
+- `load_model(path; n_gpu_layers=0)` - Load a GGUF model
+- `create_context(model; n_ctx=4096)` - Create inference context
 - `tokenize(model, text)` - Convert text to tokens
 - `detokenize(model, tokens)` - Convert tokens to text
 - `generate(ctx, prompt; n_predict=128)` - Generate text

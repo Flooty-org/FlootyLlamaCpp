@@ -850,7 +850,6 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                   restore_state::Union{Nothing,Vector{UInt8}}=nothing,
                   on_prefilled::Union{Nothing,Function}=nothing,
                   token_sink::Union{Nothing,Vector{Int32}}=nothing,
-                  finish_ref::Union{Nothing,Ref{String}}=nothing,
                   stop_tokens::Vector{Int32}=Int32[],
                   add_special::Bool=true,
                   parse_special::Bool=false)
@@ -892,16 +891,9 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         return nothing
     end
 
-    if n_past == length(prompt_tokens) && !isempty(prompt_tokens)
-        # Exact prompt already in KV (e.g. resume after cancellation/restore):
-        # re-decode just the last prompt token at its true position so the
-        # sampler has logits. Restored KV alone carries no logits buffer,
-        # and sampling before any decode in this session can crash.
-        last_pos = length(prompt_tokens) - 1
-        batch = Batch(1, 0, 1)
-        batch_add!(batch, prompt_tokens[end], last_pos, [seq_id], true)
-        result = GC.@preserve batch LibLlama.llama_decode(ctx.ptr, batch.data)
-        result == 0 || error("llama_decode failed while resuming cached prompt")
+    if n_past == length(prompt_tokens)
+        # Exact prompt already in KV (e.g. resume after cancellation): nothing
+        # to prefill, generation continues at the next absolute position.
     elseif n_past > 0 && n_past < length(prompt_tokens)
         try
             prefill_from!(n_past + 1)
@@ -1062,45 +1054,12 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         return route_piece(text)
     end
 
-    # Some reasoning models emit EOG while still inside their thinking channel.
-    # Force one or two explicit `</think>` transitions so the final answer is
-    # not silently dropped.
-    forced_closes = 0
-    extra_pos = 0
-
-    function force_thinking_close!(base_pos::Int)
-        isempty(think_buf) || emit_thinking(think_buf)
-        think_buf = ""
-        think_state = :content
-        close_tokens = tokenize(ctx.model, REASONING_CLOSE;
-                                add_special = false, parse_special = true)
-        isempty(close_tokens) && return nothing
-        batch = Batch(length(close_tokens), 0, 1)
-        for (j, t) in enumerate(close_tokens)
-            batch_add!(batch, t, base_pos + j - 1, [seq_id], j == length(close_tokens))
-            token_sink === nothing || push!(token_sink, t)
-        end
-        result = GC.@preserve batch LibLlama.llama_decode(ctx.ptr, batch.data)
-        result == 0 || error("llama_decode failed while closing thinking")
-        return length(close_tokens)
-    end
-
-    limit = n_predict
-    i = 0
-    extended = false
-    while i < limit
-        i += 1
+    for i in 1:n_predict
         new_token_id = LibLlama.llama_sampler_sample(sampler.ptr, ctx.ptr, Int32(-1))
 
-        if new_token_id == LibLlama.LLAMA_TOKEN_NULL || new_token_id in stop_tokens
-            break
-        elseif LibLlama.llama_vocab_is_eog(vocab, new_token_id)
-            if think_state === :thinking && forced_closes < 2
-                n = something(force_thinking_close!(length(prompt_tokens) + i - 1 + extra_pos), 0)
-                extra_pos += n
-                forced_closes += 1
-                continue
-            end
+        if new_token_id == LibLlama.LLAMA_TOKEN_NULL ||
+           LibLlama.llama_vocab_is_eog(vocab, new_token_id) ||
+           new_token_id in stop_tokens
             break
         end
         token_sink === nothing || push!(token_sink, new_token_id)
@@ -1165,25 +1124,17 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
             end
         end
 
-        batch = Batch(1, 0, 1)
-        batch_add!(batch, new_token_id, length(prompt_tokens) + i - 1 + extra_pos,
-                   [seq_id], true)
-        result = GC.@preserve batch LibLlama.llama_decode(ctx.ptr, batch.data)
+        if seq_id == 0
+            batch = LibLlama.llama_batch_get_one([new_token_id], Int32(1))
+            result = LibLlama.llama_decode(ctx.ptr, batch)
+        else
+            batch = batch_get_one_seq(Int32[new_token_id], seq_id)
+            result = LibLlama.llama_decode(ctx.ptr, batch)
+        end
         if result != 0
             break
         end
-
-        # Graceful exhaustion: if the budget runs out mid-thinking, close the
-        # think block explicitly and grant a bounded bonus so an answer can
-        # still be produced instead of an abrupt reasoning-only truncation.
-        if i >= limit && think_state === :thinking && !extended
-            extended = true
-            n = something(force_thinking_close!(length(prompt_tokens) + i + extra_pos), 0)
-            extra_pos += n
-            limit += min(n_predict, 16384)
-        end
     end
-    finish_ref === nothing || (finish_ref[] = i >= limit ? "length" : "stop")
 
     if !isempty(utf8_pending)
         text = String(copy(utf8_pending))
@@ -1341,40 +1292,28 @@ end
 
 Apply the model's chat template to a conversation.
 """
-function _shim_render(model_ptr::Ptr{Cvoid}, messages; add_generation_prompt::Bool = true,
-                      enable_thinking::Bool = true)
+function _shim_render(model_ptr::Ptr{Cvoid}, messages; add_generation_prompt::Bool = true)
     lib = _shim_lib()
     lib === nothing && return nothing
     buf = IOBuffer()
     for m in messages
         print(buf, m.role, '\x1f', m.content, '\x1e')
     end
-    payload = String(take!(buf))
-    sym = Libdl.dlsym(lib, :flooty_chat_render2; throw_error = false)
-    ptr = if sym !== nothing
-        ccall(sym, Ptr{UInt8}, (Ptr{Cvoid}, Cstring, Cint, Cint), model_ptr, payload,
-              Cint(add_generation_prompt ? 1 : 0), Cint(enable_thinking ? 1 : 0))
-    elseif enable_thinking
-        ccall(Libdl.dlsym(lib, :flooty_chat_render), Ptr{UInt8},
-              (Ptr{Cvoid}, Cstring, Cint), model_ptr, payload,
-              Cint(add_generation_prompt ? 1 : 0))
-    else
-        C_NULL
-    end
+    ptr = ccall(Libdl.dlsym(lib, :flooty_chat_render), Ptr{UInt8},
+                (Ptr{Cvoid}, Cstring, Cint), model_ptr, String(take!(buf)),
+                Cint(add_generation_prompt ? 1 : 0))
     ptr == C_NULL && return nothing
     return _shim_take(ptr)
 end
 
 function apply_chat_template(model::LLamaModel, messages::Vector{ChatMessage};
-                             add_generation_prompt::Bool=true,
-                             enable_thinking::Bool=true)
+                             add_generation_prompt::Bool=true)
     model.ptr != C_NULL || error("Model has been freed")
 
     # Prefer llama.cpp's real template engine (jinja + autoparser) via the shim;
     # fall back to the built-in template list when the shim is unavailable.
     rendered = _shim_render(Ptr{Cvoid}(model.ptr), messages;
-                            add_generation_prompt = add_generation_prompt,
-                            enable_thinking = enable_thinking)
+                            add_generation_prompt = add_generation_prompt)
     rendered === nothing || return rendered
 
     chat_ptrs = LibLlama.llama_chat_message[]

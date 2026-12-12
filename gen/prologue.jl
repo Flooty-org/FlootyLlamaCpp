@@ -26,7 +26,7 @@ else
 end
 
 const _os_name = Sys.islinux() ? "linux" : (Sys.isapple() ? "macos" : (Sys.iswindows() ? "windows" : "unknown"))
-const _gen_tarball = normpath(joinpath(@__DIR__, "..", "gen", "llama_cpp.b12970.$(string(Sys.ARCH))-$_os_name.tar.gz"))
+const _gen_tarball = normpath(joinpath(@__DIR__, "..", "gen", "llama_cpp.b12015.$(string(Sys.ARCH))-$_os_name.tar.gz"))
 
 function _extract_gen_lib()
     isfile(_gen_tarball) || return ""
