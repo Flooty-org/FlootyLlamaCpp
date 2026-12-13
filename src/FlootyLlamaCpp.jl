@@ -900,16 +900,10 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
         return nothing
     end
 
-    if n_past == length(prompt_tokens) && !isempty(prompt_tokens)
-        # Exact prompt already in KV (e.g. resume after cancellation/restore):
-        # re-decode just the last prompt token at its true position so the
-        # sampler has logits. Restored KV alone carries no logits buffer,
-        # and sampling before any decode in this session can crash.
-        last_pos = length(prompt_tokens) - 1
-        batch = Batch(1, 0, 1)
-        batch_add!(batch, prompt_tokens[end], last_pos, [seq_id], true)
-        result = GC.@preserve batch LibLlama.llama_decode(ctx.ptr, batch.data)
-        result == 0 || error("llama_decode failed while resuming cached prompt")
+    if n_past == length(prompt_tokens)
+        # Exact prompt already in KV and logits are live in this session
+        # (Hub only passes n_past==len when the engine has decoded before;
+        # after a fresh restore it clears and full-prefills instead).
     elseif n_past > 0 && n_past < length(prompt_tokens)
         try
             prefill_from!(n_past + 1)
