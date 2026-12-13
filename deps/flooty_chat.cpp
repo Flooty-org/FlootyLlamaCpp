@@ -11,6 +11,8 @@
 #include <cstring>
 #include <cstdio>
 #include <exception>
+#include <map>
+#include <mutex>
 
 extern "C" {
 
@@ -69,14 +71,30 @@ static void parse_records(const char * msgs, common_chat_templates_inputs & in) 
     }
 }
 
+// Cache parsed templates per model (raw pointer; owned by the cache for the
+// process lifetime): re-initializing on every render is allocation-heavy
+// and was observed to bad_alloc under memory pressure.
+static std::map<const void *, common_chat_templates_ptr> g_tmpl_cache;
+static std::mutex g_tmpl_cache_mu;
+static common_chat_templates * cached_templates_raw(const llama_model * m) {
+    const void * key = (const void *) m;
+    std::lock_guard<std::mutex> lk(g_tmpl_cache_mu);
+    auto it = g_tmpl_cache.find(key);
+    if (it != g_tmpl_cache.end()) return it->second.get();
+    auto tmpls = common_chat_templates_init(m, "", "", "");
+    common_chat_templates * raw = tmpls.get();
+    g_tmpl_cache[key] = std::move(tmpls);
+    return raw;
+}
+
 char * flooty_chat_render2(const void * model, const char * msgs, int add_generation_prompt, int enable_thinking) {
     try {
-        auto tmpls = common_chat_templates_init((const llama_model *) model, "", "", "");
+        common_chat_templates * tmpls = cached_templates_raw((const llama_model *) model);
         common_chat_templates_inputs in;
         in.use_jinja = true; in.add_generation_prompt = add_generation_prompt != 0;
         in.enable_thinking = enable_thinking != 0; in.reasoning_format = COMMON_REASONING_FORMAT_AUTO;
         parse_records(msgs, in);
-        auto params = common_chat_templates_apply(tmpls.get(), in);
+        auto params = common_chat_templates_apply(tmpls, in);
         return dup_cstr(params.prompt.str());
     } catch (const std::exception & e) { std::fprintf(stderr, "[flooty_chat] render: %s\n", e.what()); return nullptr; }
     catch (...) { return nullptr; }

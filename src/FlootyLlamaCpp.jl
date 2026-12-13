@@ -1113,6 +1113,10 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                 forced_closes += 1
                 continue
             end
+            if think_state === :thinking
+                println(stderr, "[flooty] EOG while still thinking after force-close retries at step=",
+                        i, " limit=", limit); flush(stderr)
+            end
             break
         end
         token_sink === nothing || push!(token_sink, new_token_id)
