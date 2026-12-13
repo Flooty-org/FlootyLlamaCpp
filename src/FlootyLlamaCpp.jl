@@ -1182,6 +1182,8 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                    [seq_id], true)
         result = GC.@preserve batch LibLlama.llama_decode(ctx.ptr, batch.data)
         if result != 0
+            println(stderr, "[flooty] llama_decode failed mid-generation code=", result,
+                    " at step=", i, " limit=", limit); flush(stderr)
             break
         end
 
