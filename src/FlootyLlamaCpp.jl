@@ -401,9 +401,17 @@ A message in a chat conversation.
 struct ChatMessage
     role::String
     content::String
+    thinking::String
+    tool_calls::Vector{Any}
+    tool_call_id::String
 end
 
-ChatMessage(; role="", content="") = ChatMessage(role, content)
+ChatMessage(role::AbstractString, content::AbstractString) =
+    ChatMessage(String(role), String(content), "", Any[], "")
+
+ChatMessage(; role="", content="", thinking="", tool_calls=Any[], tool_call_id="") =
+    ChatMessage(String(role), String(content), String(thinking),
+                Any[tool_calls...], String(tool_call_id))
 
 """
     Batch
@@ -1347,7 +1355,14 @@ function _shim_render(model_ptr::Ptr{Cvoid}, messages; add_generation_prompt::Bo
     lib === nothing && return nothing
     buf = IOBuffer()
     for m in messages
-        print(buf, m.role, '\x1f', m.content, '\x1e')
+        print(buf, m.role, '\x1f', m.content, '\x1f', m.thinking, '\x1f')
+        for (i, c) in enumerate(m.tool_calls)
+            i > 1 && print(buf, '\x1c')
+            args = get(c, :arguments, "")
+            args_s = args isa AbstractString ? String(args) : JSON.json(args)
+            print(buf, get(c, :name, ""), '\x1d', args_s, '\x1d', get(c, :id, ""))
+        end
+        print(buf, '\x1f', m.tool_call_id, '\x1e')
     end
     payload = String(take!(buf))
     sym = Libdl.dlsym(lib, :flooty_chat_render2; throw_error = false)

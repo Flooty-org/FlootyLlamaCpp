@@ -32,14 +32,37 @@ static char * dup_cstr(const std::string & s) {
 static void parse_records(const char * msgs, common_chat_templates_inputs & in) {
     std::string s = msgs ? msgs : "";
     size_t i = 0;
+    auto split_keep = [](const std::string & str, char delim) {
+        std::vector<std::string> parts;
+        size_t b = 0;
+        while (true) {
+            size_t f = str.find(delim, b);
+            if (f == std::string::npos) { parts.push_back(str.substr(b)); break; }
+            parts.push_back(str.substr(b, f - b));
+            b = f + 1;
+        }
+        return parts;
+    };
     while (i < s.size()) {
         size_t e = s.find('\x1e', i); if (e == std::string::npos) e = s.size();
         std::string rec = s.substr(i, e - i);
         if (!rec.empty()) {
-            size_t f = rec.find('\x1f');
+            auto parts = split_keep(rec, '\x1f');
             common_chat_msg m;
-            if (f == std::string::npos) { m.role = "user"; m.content = rec; }
-            else { m.role = rec.substr(0, f); m.content = rec.substr(f + 1); }
+            m.role = parts.size() > 0 ? parts[0] : "user";
+            m.content = parts.size() > 1 ? parts[1] : "";
+            if (parts.size() > 2) m.reasoning_content = parts[2];
+            if (parts.size() > 3 && !parts[3].empty()) {
+                for (auto & call : split_keep(parts[3], '\x1c')) {
+                    auto f = split_keep(call, '\x1d');
+                    common_chat_tool_call tc;
+                    tc.name = f.size() > 0 ? f[0] : "";
+                    tc.arguments = f.size() > 1 ? f[1] : "";
+                    tc.id = f.size() > 2 ? f[2] : "";
+                    m.tool_calls.push_back(tc);
+                }
+            }
+            if (parts.size() > 4) m.tool_call_id = parts[4];
             in.messages.push_back(m);
         }
         i = e + 1;
