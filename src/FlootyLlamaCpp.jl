@@ -859,6 +859,7 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                   on_prefilled::Union{Nothing,Function}=nothing,
                   token_sink::Union{Nothing,Vector{Int32}}=nothing,
                   finish_ref::Union{Nothing,Ref{String}}=nothing,
+                  cancel_check::Union{Nothing,Function}=nothing,
                   stop_tokens::Vector{Int32}=Int32[],
                   add_special::Bool=true,
                   parse_special::Bool=false)
@@ -896,26 +897,35 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                 result = LibLlama.llama_decode(ctx.ptr, batch)
             end
             result != 0 && error("llama_decode failed with code $result")
+            # Long prefills must stay cancellable: check between batches.
+            if cancel_check !== nothing && cancel_check() == false
+                return false
+            end
         end
-        return nothing
+        return true
     end
 
+    prefill_ok = true
     if n_past == length(prompt_tokens)
         # Exact prompt already in KV and logits are live in this session
         # (Hub only passes n_past==len when the engine has decoded before;
         # after a fresh restore it clears and full-prefills instead).
     elseif n_past > 0 && n_past < length(prompt_tokens)
         try
-            prefill_from!(n_past + 1)
+            prefill_ok = prefill_from!(n_past + 1)
         catch err
             # A stale/incompatible prefix must never break generation: drop KV
             # and re-prefill the whole prompt from position 0.
             @debug "prefix prefill failed; falling back to full prefill" exception = err
             memory_clear!(ctx)
-            prefill_from!(1)
+            prefill_ok = prefill_from!(1)
         end
     else
-        prefill_from!(1)
+        prefill_ok = prefill_from!(1)
+    end
+    if !prefill_ok
+        finish_ref === nothing || (finish_ref[] = "cancelled")
+        return ""
     end
     on_prefilled === nothing || on_prefilled(seq_id)
 
