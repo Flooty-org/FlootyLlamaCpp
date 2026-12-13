@@ -1102,6 +1102,12 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
     extended = false
     while i < limit
         i += 1
+        # Per-token cancellation/deadline check: with the shim parser, output
+        # callbacks only fire on parser emits, so without this a silent
+        # generation wedges until the token budget runs out.
+        if cancel_check !== nothing && cancel_check() == false
+            break
+        end
         new_token_id = LibLlama.llama_sampler_sample(sampler.ptr, ctx.ptr, Int32(-1))
 
         if new_token_id == LibLlama.LLAMA_TOKEN_NULL || new_token_id in stop_tokens
@@ -1182,8 +1188,6 @@ function generate(ctx::LLamaContext, prompt::String; n_predict::Int=128,
                    [seq_id], true)
         result = GC.@preserve batch LibLlama.llama_decode(ctx.ptr, batch.data)
         if result != 0
-            println(stderr, "[flooty] llama_decode failed mid-generation code=", result,
-                    " at step=", i, " limit=", limit); flush(stderr)
             break
         end
 
